@@ -7,13 +7,40 @@ const express = require('express');
 const morgan = require('morgan');
 const { loadConfig } = require('./config');
 const { openDatabase } = require('./database');
-const { Settings } = require('./database/settings');
+const settingsModule = require('./database/settings');
+const { Settings } = settingsModule;
 const { TitleStore } = require('./lib/title-store');
 const { loadServices } = require('./services');
 const { createSoapRouter } = require('./soap');
 const { createCdnRouter } = require('./cdn');
 const { createWebUi } = require('./webui');
 const defaultLogger = require('./logger');
+
+settingsModule.define('tickets.scanOnStartup', {
+	group: 'Tickets',
+	default: true,
+	description: 'On startup, add every title.tik and cetk found in the titles folder to the ticket library (and create purchase records for personal tickets).'
+});
+
+function importTicketsFromDisk(shared) {
+	try {
+		const result = shared.services.tickets.scanTitleDirectory();
+
+		for (const ticket of result.tickets) {
+			shared.services.purchases.onTicketImported(ticket);
+		}
+
+		if (result.imported || result.failed.length) {
+			shared.logger.info(`[TICKETS] Imported ${result.imported} ticket(s) from the titles folder (${result.failed.length} failed)`);
+		}
+
+		for (const failure of result.failed) {
+			shared.logger.warn(`[TICKETS] Could not import ${failure.path}: ${failure.error}`);
+		}
+	} catch (error) {
+		shared.logger.error(`[TICKETS] Scanning the titles folder failed: ${error.message}`);
+	}
+}
 
 /**
  * @param {object} [options]
@@ -39,6 +66,10 @@ function createApp(options = {}) {
 
 	const shared = { config, logger, db, settings, titles, services: null, auth: null };
 	shared.services = loadServices(shared);
+
+	if (settings.get('tickets.scanOnStartup')) {
+		importTicketsFromDisk(shared);
+	}
 
 	const app = express();
 

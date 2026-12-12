@@ -101,9 +101,12 @@ module.exports = {
 				device_id TEXT NOT NULL UNIQUE,
 				console_id TEXT,
 				account_id TEXT UNIQUE,
+				-- Raw token handed out by IAS; consoles send it back as "ST-<token>" or "WT-<md5(token)>"
 				device_token TEXT,
+				device_token_md5 TEXT,
 				device_token_expired INTEGER NOT NULL DEFAULT 0,
-				status TEXT NOT NULL DEFAULT 'U' CHECK (status IN ('R', 'U', 'T')),
+				-- U unregistered, R registered, T registered by account transfer, P transfer pending
+				status TEXT NOT NULL DEFAULT 'U' CHECK (status IN ('R', 'U', 'T', 'P')),
 				serial_no TEXT,
 				region TEXT,
 				country TEXT,
@@ -119,6 +122,10 @@ module.exports = {
 				challenge_expires_at INTEGER,
 				account_attributes TEXT,
 				external_accounts TEXT,
+				-- System transfer (IAS MoveAccount / AccountTransfer)
+				transfer_from_ref INTEGER REFERENCES devices(id) ON DELETE SET NULL,
+				move_account_times INTEGER NOT NULL DEFAULT 0,
+				last_moved_at INTEGER,
 				notes TEXT,
 				created_at INTEGER NOT NULL,
 				updated_at INTEGER NOT NULL,
@@ -126,6 +133,8 @@ module.exports = {
 				last_seen_at INTEGER
 			);
 			CREATE INDEX devices_console ON devices (platform, console_id);
+			CREATE INDEX devices_token ON devices (device_token);
+			CREATE INDEX devices_token_md5 ON devices (device_token_md5);
 
 			-- Ticket library: the actual ticket files (personal tickets and common tickets/cetk)
 			CREATE TABLE tickets (

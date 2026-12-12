@@ -166,8 +166,72 @@ function parseTmd(buffer, { platform } = {}) {
 	};
 }
 
+const KEY_SIZES = {
+	0: 0x200 + 4 + 0x34, // RSA-4096: modulus + exponent + padding
+	1: 0x100 + 4 + 0x34, // RSA-2048
+	2: 0x3C + 0x3C // ECC: public key + padding
+};
+
+/**
+ * Split a certificate chain (as appended to cetk/TMD files, or a standalone
+ * .cert file) into certificates.
+ * Returns [{ issuer, name, keyType, data: Buffer, start, end }].
+ */
+function parseCertificates(buffer, offset = 0) {
+	const certificates = [];
+	let position = offset;
+
+	while (position + 4 <= buffer.length) {
+		const type = buffer.readUInt32BE(position);
+		const signature = SIGNATURE_TYPES[type];
+
+		if (!signature) {
+			break;
+		}
+
+		const body = position + 4 + signature.size + signature.padding;
+
+		if (body + 0x88 > buffer.length) {
+			break;
+		}
+
+		const keyType = buffer.readUInt32BE(body + 0x40);
+		const keySize = KEY_SIZES[keyType];
+
+		if (keySize === undefined) {
+			break;
+		}
+
+		const end = body + 0x88 + keySize;
+
+		if (end > buffer.length) {
+			break;
+		}
+
+		certificates.push({
+			issuer: readString(buffer, body, 0x40),
+			name: readString(buffer, body + 0x44, 0x40),
+			keyType,
+			data: buffer.subarray(position, end),
+			start: position,
+			end
+		});
+
+		position = end;
+	}
+
+	return certificates;
+}
+
+/** Certificates appended after a ticket (e.g. in a cetk file). */
+function ticketCertificates(buffer) {
+	return parseCertificates(buffer, parseTicket(buffer).size);
+}
+
 module.exports = {
 	SIGNATURE_TYPES,
+	parseCertificates,
+	ticketCertificates,
 	BinaryFormatError,
 	parseTicket,
 	extractTicket,

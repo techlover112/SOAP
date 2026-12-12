@@ -1,0 +1,212 @@
+// Ticket library: ticket files supplied by the operator (personal tickets
+// dumped from their consoles, and common tickets / cetk for NUS titles).
+//
+// The server only ever serves tickets exactly as they were uploaded; it never
+// creates, modifies or re-signs tickets.
+
+const fs = require('fs');
+const crypto = require('crypto');
+const settingsModule = require('../database/settings');
+const { parseTicket, extractTicket, parseCertificates, ticketCertificates } = require('../lib/binary');
+const { platformForTitleId, normalizeTitleId, isPlatform } = require('../lib/platforms');
+const defaultCerts = require('../lib/certs');
+
+settingsModule.define('certs.wup', {
+	group: 'Certificates',
+	default: defaultCerts.wup,
+	type: 'json',
+	description: 'Wii U certificate chain (array of base64 certificates) sent with tickets in AccountGetETickets and GetSystemCommonETicket.'
+});
+
+settingsModule.define('certs.ctr', {
+	group: 'Certificates',
+	default: defaultCerts.ctr,
+	type: 'json',
+	description: '3DS certificate chain (array of base64 certificates) sent with tickets in AccountGetETickets and GetSystemCommonETicket.'
+});
+
+function sha256(buffer) {
+	return crypto.createHash('sha256').update(buffer).digest('hex');
+}
+
+/** Ticket row without its binary data (for listings / JSON). */
+function publicRow(row) {
+	if (!row) {
+		return row;
+	}
+
+	const { data, ...rest } = row;
+
+	return { ...rest, has_data: Boolean(data) };
+}
+
+function create(app) {
+	const { db, settings } = app;
+
+	const service = {
+		publicRow,
+
+		get(id) {
+			return db.get('SELECT * FROM tickets WHERE id = ?', [id]);
+		},
+
+		/** All library tickets with this ticket ID (normally zero or one). */
+		findByTicketId(ticketId) {
+			return db.all('SELECT * FROM tickets WHERE ticket_id = ? ORDER BY id', [String(ticketId)]);
+		},
+
+		/** The common (console ID 0) ticket for a title, newest first. */
+		findCommon(platform, titleId) {
+			return db.get(`SELECT * FROM tickets WHERE platform = ? AND title_id = ? AND kind = 'common'
+				ORDER BY COALESCE(title_version, 0) DESC, id DESC LIMIT 1`, [platform, normalizeTitleId(titleId)]);
+		},
+
+		/**
+		 * Import a ticket file (bare ticket, or ticket + certificate chain).
+		 * Returns { ticket, created, certificates } where certificates are any
+		 * certs that were appended to the file.
+		 */
+		importTicket(buffer, { platform, source = 'upload', notes } = {}) {
+			if (!Buffer.isBuffer(buffer)) {
+				buffer = Buffer.from(buffer);
+			}
+
+			const info = parseTicket(buffer);
+			const titleId = normalizeTitleId(info.titleId);
+			const detectedPlatform = platformForTitleId(titleId);
+			const finalPlatform = platform && isPlatform(platform) ? platform : detectedPlatform;
+
+			if (!finalPlatform) {
+				throw new Error(`Cannot tell the platform of title ${info.titleId}; choose Wii U or 3DS`);
+			}
+
+			const data = extractTicket(buffer);
+			const hash = sha256(data);
+			let certificates = [];
+
+			try {
+				certificates = info.hasCertificates ? ticketCertificates(buffer) : [];
+			} catch {
+				certificates = [];
+			}
+
+			const existing = db.get('SELECT * FROM tickets WHERE sha256 = ?', [hash]);
+
+			if (existing) {
+				return { ticket: existing, created: false, certificates };
+			}
+
+			const id = db.run(`INSERT INTO tickets (platform, ticket_id, title_id, title_version, console_id, account_id, kind,
+				format_version, size, sha256, data, source, notes, created_at)
+				VALUES (:platform, :ticket_id, :title_id, :title_version, :console_id, :account_id, :kind,
+				:format_version, :size, :sha256, :data, :source, :notes, :created_at)`, {
+				platform: finalPlatform,
+				ticket_id: info.ticketId,
+				title_id: titleId,
+				title_version: info.titleVersion,
+				console_id: info.consoleIdHex,
+				account_id: String(info.accountId),
+				kind: info.kind,
+				format_version: info.formatVersion,
+				size: data.length,
+				sha256: hash,
+				data,
+				source,
+				notes: notes || null,
+				created_at: Date.now()
+			}).lastInsertRowid;
+
+			return { ticket: service.get(id), created: true, certificates };
+		},
+
+		delete(id) {
+			return db.run('DELETE FROM tickets WHERE id = ?', [id]).changes;
+		},
+
+		/** Base64 certificates sent alongside tickets for a platform. */
+		getCerts(platform) {
+			const value = settings.get(`certs.${platform}`);
+
+			return Array.isArray(value) ? value.filter(cert => typeof cert === 'string' && cert) : [];
+		},
+
+		/** Replace a platform's certificate chain with the certs found in a buffer (e.g. an uploaded cetk). */
+		setCertsFromBuffer(platform, buffer) {
+			let certificates = [];
+
+			try {
+				certificates = ticketCertificates(buffer);
+			} catch {
+				certificates = parseCertificates(buffer);
+			}
+
+			if (!certificates.length) {
+				throw new Error('No certificates found in the file');
+			}
+
+			const list = certificates.map(cert => Buffer.from(cert.data).toString('base64'));
+			settings.set(`certs.${platform}`, list);
+
+			return certificates.map(cert => ({ issuer: cert.issuer, name: cert.name, size: cert.data.length }));
+		},
+
+		/** Describe a platform's configured certificate chain. */
+		describeCerts(platform) {
+			return service.getCerts(platform).map(base64 => {
+				const buffer = Buffer.from(base64, 'base64');
+				const [cert] = parseCertificates(buffer);
+
+				return cert ? { issuer: cert.issuer, name: cert.name, size: buffer.length } : { issuer: '?', name: 'unparseable', size: buffer.length };
+			});
+		},
+
+		/** A cetk file (common ticket + certificate chain) for the CDN, or null. */
+		getCommonTicketFile(platform, titleId) {
+			const ticket = service.findCommon(platform, titleId);
+
+			if (!ticket) {
+				return null;
+			}
+
+			const certs = service.getCerts(platform).map(cert => Buffer.from(cert, 'base64'));
+
+			return Buffer.concat([ticket.data, ...certs]);
+		},
+
+		/**
+		 * Import every title.tik and cetk found under titles/.
+		 * Returns { imported, existing, failed: [{ path, error }], tickets: [rows] }.
+		 */
+		scanTitleDirectory() {
+			const result = { imported: 0, existing: 0, failed: [], tickets: [] };
+
+			for (const entry of app.titles.listTitleDirs()) {
+				for (const name of ['title.tik', 'cetk']) {
+					const file = app.titles.findTitleFile(entry.platform, entry.titleId, name);
+
+					if (!file) {
+						continue;
+					}
+
+					try {
+						const { ticket, created } = service.importTicket(fs.readFileSync(file), { platform: entry.platform, source: 'scan' });
+
+						result[created ? 'imported' : 'existing']++;
+						result.tickets.push(publicRow(ticket));
+					} catch (error) {
+						result.failed.push({ path: app.titles.relative(file), error: error.message });
+					}
+				}
+			}
+
+			return result;
+		}
+	};
+
+	return service;
+}
+
+module.exports = {
+	create,
+	publicRow
+};
