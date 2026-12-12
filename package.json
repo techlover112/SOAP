@@ -1,24 +1,28 @@
 {
   "name": "SOAP",
   "version": "1.0.0",
-  "description": "Nintendo SOAP replacement",
+  "description": "Nintendo SOAP (NUS, IAS, ECS, CAS) and CDN replacement with a web admin UI",
   "main": "./src/server",
   "engines": {
     "node": "^24.22.1"
   },
   "scripts": {
-    "start": "node ./src/server"
+    "start": "node ./src/server",
+    "admin": "node ./src/cli/admin.js",
+    "test": "node --test --test-reporter=spec 'test/**/*.test.js'",
+    "lint": "eslint src test"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "dependencies": {
     "colors": "^1.4.0",
-    "express": "^4.17.1",
-    "express-subdomain": "^1.0.5",
+    "express": "^4.22.3",
+    "fast-xml-parser": "^4.5.7",
     "fs-extra": "^8.1.0",
-    "morgan": "^1.9.1",
-    "xmlbuilder": "^13.0.2",
-    "xmlbuilder2": "0.0.4"
+    "morgan": "^1.9.1"
+  },
+  "devDependencies": {
+    "eslint": "^8.57.1"
   }
 }

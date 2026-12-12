@@ -1,0 +1,91 @@
+// Builds the Express application and the shared objects every module uses:
+//   app = { config, logger, db, settings, titles, services, auth }
+// server.js calls createApp() and listens; tests call it with an in-memory database.
+
+const path = require('path');
+const express = require('express');
+const morgan = require('morgan');
+const { loadConfig } = require('./config');
+const { openDatabase } = require('./database');
+const { Settings } = require('./database/settings');
+const { TitleStore } = require('./lib/title-store');
+const { loadServices } = require('./services');
+const { createSoapRouter } = require('./soap');
+const { createCdnRouter } = require('./cdn');
+const { createWebUi } = require('./webui');
+const defaultLogger = require('./logger');
+
+/**
+ * @param {object} [options]
+ * @param {object} [options.config] full config (defaults to loadConfig())
+ * @param {string} [options.databaseFile] overrides <data>/soap.db (':memory:' for tests)
+ * @param {object} [options.logger] logger with info/warn/error/success
+ * @param {boolean} [options.requestLog] log HTTP requests to the console (default true)
+ */
+function createApp(options = {}) {
+	const config = options.config || loadConfig();
+	const logger = options.logger || defaultLogger;
+	const databaseFile = options.databaseFile || path.join(config.paths.data, 'soap.db');
+
+	const db = openDatabase(databaseFile);
+	const settings = new Settings(db);
+	const titles = new TitleStore(config.paths.titles);
+
+	try {
+		titles.ensureLayout();
+	} catch (error) {
+		logger.warn(`Could not create the titles directory layout: ${error.message}`);
+	}
+
+	const shared = { config, logger, db, settings, titles, services: null, auth: null };
+	shared.services = loadServices(shared);
+
+	const app = express();
+
+	app.set('etag', false);
+	app.set('trust proxy', config.http.trustProxy);
+	app.disable('x-powered-by');
+
+	if (options.requestLog !== false) {
+		app.use(morgan('dev'));
+	}
+
+	// Console-facing services
+	app.use(createSoapRouter(shared));
+	app.use(createCdnRouter(shared));
+
+	// Web UI
+	if (config.webui.enabled) {
+		app.use(config.webui.path, createWebUi(shared));
+
+		// Send browsers that open the server's root to the web UI
+		app.get('/', (request, response) => response.redirect(`${config.webui.path}/`));
+	}
+
+	// 404 handler
+	app.use((request, response) => {
+		response.sendStatus(404);
+	});
+
+	// Error handler (four arguments so Express treats it as one)
+	// eslint-disable-next-line no-unused-vars
+	app.use((error, request, response, next) => {
+		const status = error.status || error.statusCode || 500;
+
+		if (status >= 500) {
+			logger.error(`${request.method} ${request.originalUrl}: ${error.stack || error.message}`);
+		}
+
+		if (!response.headersSent) {
+			response.status(status).json({ status, error: status >= 500 ? 'Internal server error' : error.message });
+		}
+	});
+
+	shared.express = app;
+
+	return shared;
+}
+
+module.exports = {
+	createApp
+};

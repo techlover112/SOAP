@@ -1,11 +1,12 @@
 {
+	"root": true,
 	"env": {
 		"node": true,
 		"commonjs": true,
-		"es6": true
+		"es2022": true
 	},
 	"parserOptions": {
-		"ecmaVersion": 2018
+		"ecmaVersion": 2022
 	},
 	"extends": "eslint:recommended",
 	"rules": {
@@ -36,5 +37,18 @@
 			"error",
 			"always"
 		]
-	}
+	},
+	"overrides": [
+		{
+			"files": ["src/webui/public/**/*.js"],
+			"env": {
+				"browser": true,
+				"node": false,
+				"commonjs": false
+			},
+			"parserOptions": {
+				"sourceType": "module"
+			}
+		}
+	]
 }

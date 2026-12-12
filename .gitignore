@@ -62,3 +62,5 @@ config.json
 titles
 ticket
 ivs.js
+# runtime data (SQLite database)
+data
