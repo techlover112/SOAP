@@ -13,6 +13,7 @@ const { TitleStore } = require('./lib/title-store');
 const { loadServices } = require('./services');
 const { createSoapRouter } = require('./soap');
 const { createCdnRouter } = require('./cdn');
+const { createIdbeRouter } = require('./idbe');
 const { createWebUi } = require('./webui');
 const defaultLogger = require('./logger');
 
@@ -84,6 +85,7 @@ function createApp(options = {}) {
 	// Console-facing services
 	app.use(createSoapRouter(shared));
 	app.use(createCdnRouter(shared));
+	app.use(createIdbeRouter(shared));
 
 	// Web UI
 	if (config.webui.enabled) {

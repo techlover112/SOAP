@@ -16,7 +16,19 @@ const PLATFORMS = {
 			nus: 'nus.wup.shop',
 			ccs: 'ccs.wup.shop',
 			ccsCdn: 'ccs.cdn.wup.shop',
-			nusCdn: 'nus.cdn.wup.shop'
+			nusCdn: 'nus.cdn.wup.shop',
+			idbe: 'idbe-wup.cdn'
+		},
+		// Nintendo's original hostnames (defaults for the URLs handed to consoles)
+		officialHosts: {
+			ecs: 'ecs.wup.shop.nintendo.net',
+			ias: 'ias.wup.shop.nintendo.net',
+			cas: 'cas.wup.shop.nintendo.net',
+			nus: 'nus.wup.shop.nintendo.net',
+			ccs: 'ccs.wup.shop.nintendo.net',
+			ccsCdn: 'ccs.cdn.wup.shop.nintendo.net',
+			nusCdn: 'nus.cdn.wup.shop.nintendo.net',
+			idbe: 'idbe-wup.cdn.nintendo.net'
 		},
 		// Upper 32 bits of a title ID -> CDN folder ("category")
 		titleTypes: {
@@ -55,7 +67,18 @@ const PLATFORMS = {
 			nus: 'nus.c.shop',
 			ccs: 'ccs.c.shop',
 			ccsCdn: 'ccs.cdn.c.shop',
-			nusCdn: 'nus.cdn.c.shop'
+			nusCdn: 'nus.cdn.c.shop',
+			idbe: 'idbe-ctr.cdn'
+		},
+		officialHosts: {
+			ecs: 'ecs.c.shop.nintendowifi.net',
+			ias: 'ias.c.shop.nintendowifi.net',
+			cas: 'cas.c.shop.nintendowifi.net',
+			nus: 'nus.c.shop.nintendowifi.net',
+			ccs: 'ccs.c.shop.nintendowifi.net',
+			ccsCdn: 'ccs.cdn.c.shop.nintendowifi.net',
+			nusCdn: 'nus.cdn.c.shop.nintendowifi.net',
+			idbe: 'idbe-ctr.cdn.nintendo.net'
 		},
 		titleTypes: {
 			'00040000': 'title',
@@ -88,6 +111,20 @@ const CATEGORIES = ['title', 'patch', 'aoc', 'demo', 'system'];
 
 // SOAP service codes
 const SERVICES = ['nus', 'ias', 'ecs', 'cas'];
+
+// Every hostname kind a platform answers on (keys of PLATFORMS[x].hosts)
+const HOST_KINDS = ['ecs', 'ias', 'cas', 'nus', 'ccs', 'ccsCdn', 'nusCdn', 'idbe'];
+
+const HOST_KIND_LABELS = {
+	ecs: 'ECS (ECommerceSOAP)',
+	ias: 'IAS (IdentityAuthenticationSOAP)',
+	cas: 'CAS (CatalogingSOAP)',
+	nus: 'NUS (NetUpdateSOAP)',
+	ccs: 'CCS (uncached content)',
+	ccsCdn: 'CCS CDN (cached content)',
+	nusCdn: 'NUS CDN (system content)',
+	idbe: 'IDBE (icon data)'
+};
 
 const SERVICE_PATHS = {
 	ecs: '/ecs/services/ECommerceSOAP',
@@ -226,6 +263,8 @@ module.exports = {
 	PLATFORM_IDS,
 	CATEGORIES,
 	SERVICES,
+	HOST_KINDS,
+	HOST_KIND_LABELS,
 	SERVICE_PATHS,
 	SERVICE_NAMES,
 	getPlatform,

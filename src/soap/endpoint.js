@@ -58,8 +58,8 @@ settingsModule.define('soap.logBodies', {
 const MAX_LOGGED_XML = 64 * 1024;
 
 /** Work out which console platform a request comes from. */
-function resolvePlatform(request, fields, settings) {
-	const host = matchHost(request.hostname);
+function resolvePlatform(request, fields, settings, services) {
+	const host = services && services.domains ? services.domains.match(request.hostname) : matchHost(request.hostname);
 
 	if (host) {
 		return host.platform;
@@ -295,7 +295,7 @@ function createSoapEndpoint(app, handlerModule) {
 
 			const parsed = parseEnvelope(requestXml, request.get('soapaction'));
 			action = parsed.action;
-			platform = resolvePlatform(request, parsed.fields, app.settings);
+			platform = resolvePlatform(request, parsed.fields, app.settings, app.services);
 
 			const headerService = serviceFromHeader(request.get('soapaction'));
 

@@ -102,3 +102,30 @@ test('server: unknown actions, CDN and admin login', async t => {
 	assert.equal(index.status, 200);
 	assert.match(index.headers.get('content-security-policy'), /default-src 'self'/);
 });
+
+test('custom domains route requests and build console URLs', async t => {
+	const app = await startTestApp();
+	t.after(() => app.close());
+	const { domains } = app.app.services;
+
+	// Defaults: Nintendo's hostnames and prefix matching
+	assert.equal(domains.url('wup', 'ecs', '/x'), 'https://ecs.wup.shop.nintendo.net/x');
+	assert.deepEqual(domains.match('ecs.c.shop.anything.org'), { platform: 'ctr', kind: 'ecs', configured: false });
+
+	domains.setHosts(domains.suggestForBaseDomain('Example.com'));
+	assert.equal(domains.publicHost('ctr', 'nusCdn'), 'nus.cdn.c.shop.example.com');
+	assert.equal(domains.url('wup', 'idbe'), 'https://idbe-wup.cdn.example.com');
+
+	domains.setHosts({ wup: { ecs: ['shop.mydomain.net', '*.wiiu.mydomain.net'] }, ctr: { ccs: 'cdn3ds.mydomain.net' } });
+	assert.deepEqual(domains.match('SHOP.mydomain.net'), { platform: 'wup', kind: 'ecs', configured: true });
+	assert.deepEqual(domains.match('a.wiiu.mydomain.net'), { platform: 'wup', kind: 'ecs', configured: true });
+	assert.equal(domains.serviceUrls('wup').find(entry => entry.Name === 'EcsURL').URI, 'https://shop.mydomain.net/ecs/services/ECommerceSOAP');
+	assert.throws(() => domains.setHosts({ wup: { ecs: ['bad host'] } }), /Invalid hostname/);
+	assert.throws(() => domains.setHosts({ wup: { ecs: ['x.net'], ias: ['x.net'] } }), /more than one service/);
+
+	// A 3DS CDN request on a custom hostname is served from the 3DS tree
+	const dir = path.join(app.titlesDir, 'ctr', 'title', '0004000000030800');
+	fs.mkdirSync(dir, { recursive: true });
+	fs.writeFileSync(path.join(dir, '00000000.app'), Buffer.from('3ds'));
+	assert.equal((await app.cdn('ctr', '0004000000030800', '00000000', { host: 'cdn3ds.mydomain.net' })).body.toString(), '3ds');
+});

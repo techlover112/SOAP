@@ -20,7 +20,7 @@ function createCdnRouter(app) {
 			return response.sendStatus(404);
 		}
 
-		const host = matchHost(request.hostname);
+		const host = app.services.domains ? app.services.domains.match(request.hostname) : matchHost(request.hostname);
 		const platform = (host && host.platform) || platformForTitleId(normalizedTitleId);
 
 		if (!platform) {

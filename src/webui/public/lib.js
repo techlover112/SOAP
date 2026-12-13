@@ -793,6 +793,18 @@ export function currentRoute() {
 	};
 }
 
+/**
+ * Load a page-specific stylesheet once, e.g. loadStyles('static/pages/idbe.css').
+ * (Pages keep their own CSS next to their module instead of editing styles.css.)
+ */
+export function loadStyles(href) {
+	if (document.querySelector(`link[data-page-styles="${href}"]`)) {
+		return;
+	}
+
+	document.head.append(h('link', { rel: 'stylesheet', href, dataset: { pageStyles: href } }));
+}
+
 /** Build a hash link: link('#/titles/5', 'Open') */
 export function link(hash, text) {
 	return h('a', { href: hash }, text);
