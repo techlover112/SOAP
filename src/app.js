@@ -82,6 +82,11 @@ function createApp(options = {}) {
 		app.use(morgan('dev'));
 	}
 
+	// Liveness probe (used by the Docker HEALTHCHECK)
+	app.get('/healthz', (request, response) => {
+		response.type('text/plain').send('ok');
+	});
+
 	// Console-facing services
 	app.use(createSoapRouter(shared));
 	app.use(createCdnRouter(shared));

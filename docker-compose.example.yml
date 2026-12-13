@@ -1,0 +1,21 @@
+# Example: docker compose -f docker-compose.example.yml up -d
+# The web UI is then at http://<host>:8080/admin/ (the initial admin password is
+# printed in the container log unless SOAP_ADMIN_PASSWORD is set).
+services:
+  soap:
+    image: ghcr.io/pretendonetwork/soap:latest
+    # build: .
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+    environment:
+      SOAP_ADMIN_USERNAME: admin
+      # SOAP_ADMIN_PASSWORD: change-me-please
+      # Set when running behind a reverse proxy that sets X-Forwarded-For
+      # SOAP_TRUST_PROXY: "1"
+    volumes:
+      - ./titles:/home/node/app/titles
+      - soap-data:/home/node/app/data
+
+volumes:
+  soap-data:
