@@ -1,0 +1,6 @@
+/* ECS page (src/webui/public/pages/ecs.js) */
+.ecs-actions { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+.ecs-platform + .ecs-platform { margin-top: 16px; }
+.ecs-platform h3 { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0; font-size: 15px; }
+.ecs-platform h3 .muted { font-weight: normal; font-size: 13px; }
+.ecs-preview .form-fields { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
