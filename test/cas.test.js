@@ -72,6 +72,8 @@ function attributeMap(entry) {
 
 async function startApp(t) {
 	const app = await startTestApp();
+	// These tests check the shopdeck-compatible integer amounts; the decimal default is checked below
+	app.app.settings.set('ecs.amountFormat', 'integer');
 	t.after(() => app.close());
 
 	return app;
@@ -962,4 +964,18 @@ test('admin API: settings and the response preview', async t => {
 		result = await admin.get('cas/preview', { query });
 		assert.equal(result.status, 400, JSON.stringify(query));
 	}
+});
+
+test('prices follow the decimal amount default (0.01 steps), like ECS balances', async t => {
+	const app = await startTestApp();
+	t.after(() => app.close());
+	const { cas } = app.app.services;
+
+	cas.create('items', { platform: 'wup', title_id: '0005000C10101A00', item_code: 'CENT', price_amount: '1', currency: 'USD' });
+
+	const response = await app.soap('cas', 'ListItems', { TitleId: '0005000C10101A00' }, { platform: 'wup' });
+	assert.equal(response.body.ErrorCode, '0', response.xml);
+	const items = [].concat(response.body.Items);
+	assert.equal(items[0].Prices.Price.Amount, '0.01');
+	assert.equal(items[0].Prices.Price.Currency, 'USD');
 });
