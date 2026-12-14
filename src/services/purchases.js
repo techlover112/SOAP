@@ -124,11 +124,23 @@ function create(app) {
 					[ticket] = app.services.tickets.findByTicketId(id);
 				}
 
-				return ticket ? { ticket, purchase, reason: null } : { ticket: null, purchase, reason: 'no-ticket-file' };
+				if (!ticket) {
+					return { ticket: null, purchase, reason: 'no-ticket-file' };
+				}
+
+				if (service.isForeignPersonalTicket(device, ticket)) {
+					return { ticket: null, purchase, reason: 'other-device' };
+				}
+
+				return { ticket, purchase, reason: null };
 			}
 
 			if (settings.get('ecs.serveUnrecordedTickets')) {
 				const [ticket] = app.services.tickets.findByTicketId(id);
+
+				if (ticket && service.isForeignPersonalTicket(device, ticket)) {
+					return { ticket: null, purchase: null, reason: 'other-device' };
+				}
 
 				if (ticket) {
 					return { ticket, purchase: null, reason: null };
@@ -136,6 +148,19 @@ function create(app) {
 			}
 
 			return { ticket: null, purchase: null, reason: 'unknown' };
+		},
+
+		/**
+		 * True when a personal ticket was issued to a different console than the requesting
+		 * device (personal tickets only decrypt on their own console). Allowed anyway when
+		 * ecs.serveOtherDevicesTickets is on, or when the device's console ID is unknown.
+		 */
+		isForeignPersonalTicket(device, ticket) {
+			if (!device || !ticket || ticket.kind !== 'personal' || settings.get('ecs.serveOtherDevicesTickets')) {
+				return false;
+			}
+
+			return Boolean(device.console_id && ticket.console_id && device.console_id !== ticket.console_id);
 		},
 
 		/** Remember a ticket ID a console asked for that the server could not serve. */

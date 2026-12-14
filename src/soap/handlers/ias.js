@@ -113,37 +113,6 @@ function hashPassword(password) {
 	return `scrypt$${salt.toString('hex')}$${hash.toString('hex')}`;
 }
 
-/**
- * Mask NewPassword in the request log. The endpoint stores the raw request XML in soap_log right after
- * the handler returns, so this runs once the response has finished. Best effort: a redaction hook in
- * the endpoint itself would be cleaner (reported as a shared change).
- */
-function redactLoggedPasswords(ctx) {
-	const response = ctx.request && ctx.request.res;
-
-	if (!response || typeof response.once !== 'function') {
-		return;
-	}
-
-	response.once('finish', () => {
-		try {
-			const rows = ctx.db.all(`SELECT id, request_xml FROM soap_log
-				WHERE service = 'ias' AND action = 'SetExternalAccount' AND request_xml LIKE '%NewPassword>%'
-				ORDER BY id DESC LIMIT 50`);
-
-			for (const row of rows) {
-				const redacted = row.request_xml.replace(/(<(?:[A-Za-z0-9_]+:)?NewPassword>)[^<]*(<\/(?:[A-Za-z0-9_]+:)?NewPassword>)/g, '$1[redacted]$2');
-
-				if (redacted !== row.request_xml) {
-					ctx.db.run('UPDATE soap_log SET request_xml = ? WHERE id = ?', [redacted, row.id]);
-				}
-			}
-		} catch (error) {
-			ctx.logger.warn(`[IAS] Could not redact NewPassword in the request log: ${error.message}`);
-		}
-	});
-}
-
 /** The shared devices service (src/services/devices.js). */
 function devicesOf(ctx) {
 	return ctx.services.devices;
@@ -345,6 +314,8 @@ function completeTransfer(ctx, target) {
 
 module.exports = {
 	service: 'ias',
+	// Never store external-account passwords in the request log
+	redactRequestElements: ['NewPassword'],
 	standbyField: true,
 	ERRORS,
 
@@ -606,8 +577,6 @@ module.exports = {
 		 * Only an scrypt hash of NewPassword is stored. GetRegistrationInfo returns the latest ExtAccountId.
 		 */
 		async SetExternalAccount(ctx) {
-			redactLoggedPasswords(ctx);
-
 			const devices = devicesOf(ctx);
 			const device = requireAccount(ctx);
 			const id = text(ctx, 'ExtAccountId', 256);

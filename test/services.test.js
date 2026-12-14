@@ -60,3 +60,21 @@ test('startup scan imports title.tik files from the titles folder', async t => {
 	assert.ok(purchase, 'purchase record created from title.tik');
 	assert.equal(second.services.purchases.resolveTicket(null, '1504125632659492').ticket.title_id, '00050000101999FF');
 });
+
+test('personal tickets are only served to the console they were issued to', async t => {
+	const app = await startTestApp();
+	t.after(() => app.close());
+	const { services, settings } = app.app;
+
+	// Ticket for console 0xAAAAAAAA, record left unassigned
+	const { ticket } = services.tickets.importTicket(makeTicket({ ticketId: '777', titleId: '0005000010102172', consoleId: 0xAAAAAAAA }));
+	services.purchases.onTicketImported(ticket);
+
+	const ctx = { deviceId: DEVICE_IDS.wup, platform: 'wup', get: () => undefined, memo: (key, fn) => fn() };
+	const device = services.devices.fromRequest(ctx);
+
+	assert.equal(services.purchases.resolveTicket(device, '777').reason, 'other-device');
+
+	settings.set('ecs.serveOtherDevicesTickets', true);
+	assert.equal(services.purchases.resolveTicket(device, '777').ticket.ticket_id, '777');
+});

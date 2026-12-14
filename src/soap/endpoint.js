@@ -57,6 +57,26 @@ settingsModule.define('soap.logBodies', {
 
 const MAX_LOGGED_XML = 64 * 1024;
 
+/**
+ * Mask the text of sensitive request elements (any namespace prefix) before
+ * the XML is written to the request log. Handler modules list them in
+ * redactRequestElements, e.g. ['NewPassword'].
+ */
+function redactXml(xml, names) {
+	if (!xml || !names || !names.length) {
+		return xml;
+	}
+
+	let out = xml;
+
+	for (const name of names) {
+		const pattern = new RegExp(`(<(?:[A-Za-z0-9_]+:)?${name}(?:\\s[^>]*)?>)[^<]*(</(?:[A-Za-z0-9_]+:)?${name}>)`, 'g');
+		out = out.replace(pattern, '$1[redacted]$2');
+	}
+
+	return out;
+}
+
 /** Work out which console platform a request comes from. */
 function resolvePlatform(request, fields, settings, services) {
 	const host = services && services.domains ? services.domains.match(request.hostname) : matchHost(request.hostname);
@@ -260,6 +280,9 @@ function createSoapEndpoint(app, handlerModule) {
 	const { service } = handlerModule;
 	const standbyField = handlerModule.standbyField !== undefined ? handlerModule.standbyField : service !== 'nus';
 	const actions = handlerModule.actions || {};
+	const redactions = Array.isArray(handlerModule.redactRequestElements)
+		? handlerModule.redactRequestElements.filter(name => /^[A-Za-z][A-Za-z0-9_]*$/.test(name))
+		: [];
 
 	return async function soapEndpoint(request, response, next) {
 		const started = Date.now();
@@ -284,7 +307,7 @@ function createSoapEndpoint(app, handlerModule) {
 				ip: request.ip,
 				userAgent: request.get('user-agent'),
 				host: request.hostname,
-				requestXml,
+				requestXml: redactXml(requestXml, redactions),
 				responseXml: xml,
 				...details
 			});
@@ -374,6 +397,7 @@ function createSoapEndpoint(app, handlerModule) {
 
 module.exports = {
 	createSoapEndpoint,
+	redactXml,
 	buildResponse,
 	resolvePlatform,
 	SoapContext

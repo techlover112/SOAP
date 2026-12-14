@@ -14,14 +14,18 @@ class SoapError extends Error {
 	}
 }
 
-// Error codes observed from the official servers (see docs/soap-protocol for sources).
+// Error codes observed from the official servers (sources: cleaninty, Cemu, shopdeck).
 // Handlers should prefer these over inventing new numbers.
 const ERRORS = {
 	// Generic
 	INTERNAL: [2, 'Database connection error.'],
-	// IAS / ECS account errors (observed by replacement servers on 3DS)
+	// IAS / ECS account errors (cleaninty: 901 with AccountStatus U; 902/903 make the console re-run registration)
+	DEVICE_NOT_REGISTERED: [901, 'IAS - Device Id is not registered'],
 	ACCOUNT_NOT_REGISTERED: [902, 'IAS - Account Id is not registered'],
-	INVALID_DEVICE_TOKEN: [903, 'IAS - Invalid device token']
+	INVALID_DEVICE_TOKEN: [903, 'IAS - Invalid device token'],
+	// Wii U (Cemu napi.h): device certificate and challenge errors
+	DEVICE_CERT_ERROR: [928, 'IAS - Device cert does not verify'],
+	INVALID_CHALLENGE: [954, 'IAS - Invalid Challenge']
 };
 
 function soapError(key, fields) {
