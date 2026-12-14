@@ -29,10 +29,8 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const http = require('http');
-const https = require('https');
-const tls = require('tls');
 const settingsModule = require('../database/settings');
+const upstream = require('../lib/upstream');
 const { PLATFORMS, PLATFORM_IDS, isPlatform, normalizeTitleId, platformForTitleId, categoryForTitleId } = require('../lib/platforms');
 const png = require('../lib/png');
 
@@ -71,13 +69,7 @@ settingsModule.define('idbe.upstreamTimeoutSeconds', {
 settingsModule.define('idbe.upstreamCaCertificates', {
 	group: 'IDBE (icons)',
 	default: '',
-	description: 'Extra CA certificates trusted for the upstream IDBE servers, on top of the public ones: PEM text, or paths of PEM/DER files separated by commas or new lines (relative paths are resolved against the data directory). Wii U consoles and Cemu check Nintendo\'s IDBE servers against Nintendo\'s own "Nintendo Class 2 CA - G3" certificate, which public trust stores do not contain: if downloads fail with a certificate error, add that CA here (dumped from your own console).'
-});
-
-settingsModule.define('idbe.upstreamInsecureTls', {
-	group: 'IDBE (icons)',
-	default: false,
-	description: 'Do NOT verify the TLS certificate of the upstream IDBE servers. Not recommended (prefer adding the CA above); downloaded files are still decrypted and checked against their SHA-256.'
+	description: 'Extra CA certificates trusted for the upstream IDBE servers, on top of the public ones and Nintendo\'s roots (which are built in, see upstream.trustNintendoCa): PEM text, or paths of PEM/DER files separated by commas or new lines (relative paths are resolved against the data directory). Only needed for a non-Nintendo upstream with a private CA.'
 });
 
 settingsModule.define('idbe.userAgent', {
@@ -937,120 +929,56 @@ function describeNetworkError(error, url) {
 	}
 
 	if (TLS_ERRORS.has(code)) {
-		return `The TLS certificate of ${host} is not trusted (${code}). Nintendo's IDBE servers use certificates from Nintendo's own CA: add it in the idbe.upstreamCaCertificates setting.`;
+		return `The TLS certificate of ${host} is not trusted (${code}). Nintendo's own roots are trusted by default (setting upstream.trustNintendoCa); for another server, add its CA in the idbe.upstreamCaCertificates setting.`;
 	}
 
 	return `Request to ${host} failed: ${error && error.message ? error.message : error}${code ? ` (${code})` : ''}`;
 }
 
 /**
- * GET a small file. Uses node:http/https (not fetch) because fetch cannot take
- * extra CA certificates, which Nintendo's IDBE servers need.
- * Resolves { status, headers, body }.
+ * GET a small file through the shared upstream helper (src/lib/upstream.js): TLS
+ * verification is always on, Nintendo's public roots are trusted (the IDBE
+ * servers use "Nintendo Class 2 CA - G3"), proxies and an optional client
+ * certificate are honoured. Extra CAs come from idbe.upstreamCaCertificates.
+ * Resolves { status, headers, body, url }.
  */
-function httpGet(url, { timeoutMs = 20000, ca = null, insecure = false, userAgent = DEFAULT_USER_AGENT, maxBytes = MAX_UPSTREAM_BYTES, redirects = 3 } = {}) {
-	return new Promise((resolve, reject) => {
-		let target;
+async function httpGet(app, url, { timeoutMs = 20000, ca = null, userAgent = DEFAULT_USER_AGENT, maxBytes = MAX_UPSTREAM_BYTES } = {}) {
+	let target;
 
-		try {
-			target = new URL(url);
-		} catch {
-			reject(new IdbeError(`Invalid upstream URL ${url}`, 502, 'upstream'));
-			return;
-		}
+	try {
+		target = new URL(url);
+	} catch {
+		throw new IdbeError(`Invalid upstream URL ${url}`, 502, 'upstream');
+	}
 
-		const client = target.protocol === 'https:' ? https : target.protocol === 'http:' ? http : null;
+	if (target.protocol !== 'https:' && target.protocol !== 'http:') {
+		throw new IdbeError(`Unsupported upstream URL scheme ${target.protocol}`, 502, 'upstream');
+	}
 
-		if (!client) {
-			reject(new IdbeError(`Unsupported upstream URL scheme ${target.protocol}`, 502, 'upstream'));
-			return;
-		}
-
-		const options = {
-			method: 'GET',
-			headers: {
-				'User-Agent': userAgent,
-				Accept: '*/*',
-				[PROXY_LOOP_HEADER]: '1'
-			},
-			timeout: timeoutMs
-		};
-
-		if (client === https) {
-			// Verification stays on unless the operator explicitly disabled it
-			options.rejectUnauthorized = !insecure;
-
-			if (ca && ca.length) {
-				options.ca = [...tls.rootCertificates, ...ca];
-			}
-		}
-
-		let settled = false;
-		const finish = (error, value) => {
-			if (settled) {
-				return;
-			}
-
-			settled = true;
-			clearTimeout(deadline);
-
-			if (error) {
-				reject(error);
-			} else {
-				resolve(value);
-			}
-		};
-
-		const request = client.request(target, options, response => {
-			const status = response.statusCode;
-
-			if ([301, 302, 303, 307, 308].includes(status) && response.headers.location) {
-				response.resume();
-
-				if (redirects <= 0) {
-					finish(new IdbeError(`Too many redirects from ${target.host}`, 502, 'upstream'));
-					return;
-				}
-
-				const next = new URL(response.headers.location, target).toString();
-
-				httpGet(next, { timeoutMs, ca, insecure, userAgent, maxBytes, redirects: redirects - 1 }).then(value => finish(null, value), error => finish(error));
-				return;
-			}
-
-			const chunks = [];
-			let size = 0;
-
-			response.on('data', chunk => {
-				size += chunk.length;
-
-				if (size > maxBytes) {
-					request.destroy();
-					finish(new IdbeError(`${target.host} sent more than ${maxBytes} bytes; that is not an IDBE file`, 502, 'upstream'));
-					return;
-				}
-
-				chunks.push(chunk);
-			});
-			response.on('end', () => finish(null, { status, headers: response.headers, body: Buffer.concat(chunks), url: target.toString() }));
-			response.on('error', error => finish(new IdbeError(describeNetworkError(error, url), 502, 'network')));
+	try {
+		const response = await upstream.getBuffer(app, target.toString(), {
+			timeoutMs,
+			maxBytes,
+			extraCa: ca,
+			headers: { 'User-Agent': userAgent, [PROXY_LOOP_HEADER]: '1' }
 		});
 
-		// Whole-request deadline on top of the socket idle timeout
-		const deadline = setTimeout(() => {
-			const error = new Error('timeout');
-			error.code = 'IDBE_TIMEOUT';
-			request.destroy(error);
-		}, timeoutMs);
+		return { status: response.status, headers: response.headers, body: response.body, url: target.toString() };
+	} catch (error) {
+		if (error instanceof IdbeError) {
+			throw error;
+		}
 
-		request.on('timeout', () => {
-			const error = new Error('timeout');
+		if (/too large/i.test(error.message || '')) {
+			throw new IdbeError(`${target.host} sent more than ${maxBytes} bytes; that is not an IDBE file`, 502, 'upstream');
+		}
+
+		if (error.status === 504 && !error.code) {
 			error.code = 'IDBE_TIMEOUT';
-			request.destroy(error);
-		});
-		request.on('error', error => finish(new IdbeError(describeNetworkError(error, url), 502, error.code === 'IDBE_TIMEOUT' ? 'timeout' : 'network')));
-		request.end();
-	});
+		}
+
+		throw new IdbeError(describeNetworkError(error, url), 502, error.code === 'IDBE_TIMEOUT' ? 'timeout' : 'network');
+	}
 }
 
 // ---- Service -----------------------------------------------------------------------------
@@ -1348,10 +1276,9 @@ function create(app) {
 			const id = checkTitleId(titleId);
 			const url = service.upstreamUrl(platform, id, version);
 			const seconds = Number(app.settings.get('idbe.upstreamTimeoutSeconds'));
-			const response = await httpGet(url, {
+			const response = await httpGet(app, url, {
 				timeoutMs: Math.max(1, Number.isFinite(seconds) ? seconds : 20) * 1000,
 				ca: upstreamCa(),
-				insecure: Boolean(app.settings.get('idbe.upstreamInsecureTls')),
 				userAgent: String(app.settings.get('idbe.userAgent') || '').trim() || DEFAULT_USER_AGENT
 			});
 

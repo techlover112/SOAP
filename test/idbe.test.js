@@ -1011,10 +1011,9 @@ test('Mirror: HTTPS keeps certificate verification on; extra CA setting trusts a
 		app.app.settings.set('idbe.upstreamCaCertificates', 'missing.pem');
 		await assert.rejects(app.app.services.idbe.mirror('wup', WUP_TITLE), /Cannot read the CA certificate/);
 
-		// Explicit opt-out only: verification off, the file is still validated
+		// There is no way to turn verification off: without the CA the self-signed server is refused
 		app.app.settings.set('idbe.upstreamCaCertificates', '');
-		app.app.settings.set('idbe.upstreamInsecureTls', true);
-		assert.equal((await app.app.services.idbe.mirror('wup', WUP_TITLE)).size, WUP_FILE_SIZE);
+		await assert.rejects(app.app.services.idbe.mirror('wup', WUP_TITLE), /not trusted/);
 	} finally {
 		if (server) {
 			server.closeAllConnections();

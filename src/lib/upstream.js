@@ -130,12 +130,13 @@ function connectTunnel(proxy, host, port, timeoutMs) {
  * Build TLS options for a request.
  * @param {object} app shared app (settings + config) or null
  */
-function tlsOptions(app) {
+function tlsOptions(app, extraCa = null) {
 	const options = {};
 	const trustNintendo = app ? app.settings.get('upstream.trustNintendoCa') : true;
+	const extra = Array.isArray(extraCa) ? extraCa.filter(Boolean) : [];
 
-	if (trustNintendo) {
-		options.ca = [...defaultCaList(), ...NINTENDO_ROOTS];
+	if (trustNintendo || extra.length) {
+		options.ca = [...defaultCaList(), ...(trustNintendo ? NINTENDO_ROOTS : []), ...extra];
 	}
 
 	const certFile = app ? String(app.settings.get('upstream.clientCertFile') || '').trim() : '';
@@ -161,7 +162,7 @@ function tlsOptions(app) {
  * Follows up to 5 redirects. Rejects on network errors and timeouts.
  * @param {object|null} app shared app (for settings); null uses defaults
  * @param {string} urlText absolute http(s) URL
- * @param {object} [options] { timeoutMs = 30000, signal, headers }
+ * @param {object} [options] { timeoutMs = 30000, signal, headers, extraCa: [PEM...] }
  */
 async function get(app, urlText, options = {}, redirects = 0) {
 	const url = new URL(urlText);
@@ -181,7 +182,7 @@ async function get(app, urlText, options = {}, redirects = 0) {
 	let requestOptions;
 
 	if (url.protocol === 'https:') {
-		const tlsExtra = tlsOptions(app);
+		const tlsExtra = tlsOptions(app, options.extraCa);
 		requestOptions = {
 			host: url.hostname,
 			port,
