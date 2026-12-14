@@ -304,9 +304,12 @@ function create(app) {
 
 		/** Tax-style amount: shopdeck writes "<price>.00" in integer mode. */
 		formatTaxAmount(minor, currency) {
-			return settings.get('ecs.amountFormat') === 'decimal'
-				? service.formatAmount(minor, currency)
-				: `${Math.trunc(Number(minor) || 0)}.00`;
+			// Currencies without decimals (JPY, KRW, TWD...) are always whole numbers
+			if (settings.get('ecs.amountFormat') === 'decimal' || !minorDigits(currency)) {
+				return service.formatAmount(minor, currency);
+			}
+
+			return `${Math.trunc(Number(minor) || 0)}.00`;
 		},
 
 		/** { Amount, Currency } for an account (the Balance element). */

@@ -235,7 +235,9 @@ function historyTransaction(ctx, device, row) {
 		const purchase = row.purchase;
 		const currency = purchase.currency || ecs.currencyFor(device);
 		const priceText = purchase.price_amount === null || purchase.price_amount === undefined ? '0' : String(purchase.price_amount);
-		const paid = /^-?\d+$/.test(priceText) ? ecs.formatAmount(Number(priceText), currency) : priceText;
+		// Always re-format through the currency rules (so JPY never shows decimals)
+		const paidMinor = ecs.parseAmount(priceText, currency);
+		const paid = paidMinor === null ? priceText : ecs.formatAmount(paidMinor, currency);
 		const limits = ecs.purchaseLimits(purchase)
 			.filter(entry => entry.Limits !== undefined && entry.LimitKind)
 			.map(entry => ({ Limits: entry.Limits, LimitKind: entry.LimitKind }));
