@@ -730,6 +730,25 @@ export const fmt = {
 	},
 	number(value) {
 		return value === null || value === undefined ? '—' : Number(value).toLocaleString();
+	},
+	/**
+	 * Format an amount stored in the smallest currency unit (cents, yen...).
+	 * Same zero-decimal currencies as the ECS service (src/services/ecs.js).
+	 */
+	money(minor, currency) {
+		if (minor === null || minor === undefined || minor === '') {
+			return '—';
+		}
+
+		const code = String(currency || '').toUpperCase();
+		const digits = ['JPY', 'KRW', 'TWD', 'CLP', 'CREDIT', 'POINTS'].includes(code) ? 0 : 2;
+		const value = Number(minor) / (10 ** digits);
+
+		try {
+			return new Intl.NumberFormat(undefined, { style: 'currency', currency: code, minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value);
+		} catch {
+			return `${value.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits })}${code ? ` ${code}` : ''}`;
+		}
 	}
 };
 

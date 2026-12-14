@@ -258,7 +258,7 @@ async function renderDetail(root, id) {
 			['Console ID', mono(device.console_id)],
 			['AccountId', device.account_id ? mono(device.account_id) : null],
 			['Device token', h('span', yesNo(device.token_set), device.device_token_expired ? [' ', badge('expired', 'error')] : null)],
-			['Balance', [`${fmt.number(device.balance)}${currency ? ` ${currency}` : ''}`, h('span', { class: 'muted' }, ' (smallest currency unit)')]],
+			['Balance', [fmt.money(device.balance, currency), h('span', { class: 'muted' }, ` (${fmt.number(device.balance)} in the smallest currency unit)`)]],
 			['Country / region', [device.country || '—', ' / ', device.region || '—']],
 			['Language', device.language],
 			['Serial number', device.serial_no ? mono(device.serial_no) : null],
