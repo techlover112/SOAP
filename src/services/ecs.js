@@ -34,11 +34,14 @@ settingsModule.define('ecs.countryAttribits.ctr', {
 	description: 'CountryAttribits value sent to 3DS consoles (GetAccountStatus, GetCountryAttributes). Every 3DS implementation sends 15; meaning unknown.'
 });
 
+// Format inferred: real Balance/Price captures are not public; the 3DS client parses Amount
+// as an opaque string (cleaninty types.py AmountCurrencyPair). "decimal" is the default
+// because it is the only form that states amounts below one currency unit (0.01) unambiguously.
 settingsModule.define('ecs.amountFormat', {
 	group: 'ECS',
-	default: 'integer',
-	options: ['integer', 'decimal'],
-	description: 'How money amounts are written for consoles: "integer" sends the stored value as-is (e.g. 1000, like the known replacement servers); "decimal" sends major units (e.g. 10.00).'
+	default: 'decimal',
+	options: ['decimal', 'integer'],
+	description: 'How money amounts are written for consoles. "decimal" (default) sends currency units with the currency\'s decimals, e.g. 0.01 or 25.00, so balances as small as one cent show correctly. "integer" sends the stored smallest-unit value as-is (e.g. 2500 for 25.00), like the known replacement servers that used points-style balances.'
 });
 
 settingsModule.define('ecs.chargeBalance', {

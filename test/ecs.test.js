@@ -105,6 +105,9 @@ function item(itemId, titleId, price, extra = {}) {
 async function startApp(t) {
 	const app = await startTestApp();
 	t.after(() => app.close());
+	// These tests check the shopdeck-compatible integer amounts; the decimal default
+	// (and one-cent balances) are covered by test/balance-cents.test.js
+	app.app.settings.set('ecs.amountFormat', 'integer');
 
 	return app;
 }

@@ -3,7 +3,8 @@
 
 import {
 	api, h, mount, pageHeader, section, table, button, badge, formDialog, formFields, confirmDialog, act, fmt, mono,
-	platformBadge, PLATFORM_OPTIONS, searchBox, tabs, pager, download, definitionList, showText, toast, loadStyles, link
+	platformBadge, PLATFORM_OPTIONS, searchBox, tabs, pager, download, definitionList, showText, toast, loadStyles, link,
+	parseMoney, moneyDigits
 } from '../lib.js';
 
 const ECARD_TYPE_OPTIONS = [
@@ -141,7 +142,7 @@ function ecardValue(row) {
 const ECARD_FIELDS = [
 	{ name: 'type', label: 'Type', type: 'select', options: ECARD_TYPE_OPTIONS, value: 'points' },
 	{ name: 'platform', label: 'Platform', type: 'select', options: ECARD_PLATFORM_OPTIONS, value: '*' },
-	{ name: 'amount', label: 'Amount (points cards)', type: 'number', min: 1, step: 1, help: 'Smallest currency unit, e.g. 1000 = 10.00 USD.' },
+	{ name: 'amount', label: 'Amount (points cards)', placeholder: '0.01', help: 'Money added to the balance, in currency units: as little as 0.01 (or 1 for currencies without decimals such as JPY).' },
 	{ name: 'currency', label: 'Currency (points cards)', placeholder: 'empty = the account\'s own currency' },
 	{ name: 'title_id', label: 'Title ID (title codes)', mono: true, placeholder: '0005000010101A00' },
 	{ name: 'item_id', label: 'CAS item ID (item codes)', type: 'number', min: 0, step: 1 },
@@ -150,7 +151,10 @@ const ECARD_FIELDS = [
 	{ name: 'notes', label: 'Notes', type: 'textarea', rows: 2 }
 ];
 
-/** Drop empty optional values so the API does not see them. */
+/**
+ * Drop empty optional values so the API does not see them, and turn the typed
+ * amount ("0.01") into the smallest currency unit the API stores.
+ */
 function ecardPayload(values) {
 	const out = {};
 
@@ -160,6 +164,10 @@ function ecardPayload(values) {
 		}
 
 		out[key] = value;
+	}
+
+	if (out.amount !== undefined) {
+		out.amount = parseMoney(out.amount, out.currency || 'USD');
 	}
 
 	return out;
@@ -333,13 +341,16 @@ async function renderBalances(panel) {
 	const adjust = async device => {
 		const result = await formDialog({
 			title: `Adjust balance of ${device.device_id}`,
-			intro: `Current balance: ${device.balance_text} ${device.balance_currency}. Enter a positive amount to add funds or a negative one to remove them (smallest currency unit).`,
+			intro: `Current balance: ${fmt.money(device.balance, device.balance_currency)}. Enter the amount to add (as little as ${moneyDigits(device.balance_currency) ? '0.01' : '1'}), or a negative amount to remove funds.`,
 			fields: [
-				{ name: 'delta', label: 'Change', type: 'number', step: 1, required: true },
+				{ name: 'amount', label: `Amount (${device.balance_currency})`, placeholder: moneyDigits(device.balance_currency) ? '0.01' : '1', required: true },
 				{ name: 'note', label: 'Note', placeholder: 'Why (shown in the transaction list)' }
 			],
 			submitLabel: 'Apply',
-			onSubmit: values => api.post(`ecs/devices/${device.id}/balance`, { delta: values.delta, note: values.note || undefined })
+			onSubmit: values => api.post(`ecs/devices/${device.id}/balance`, {
+				delta: parseMoney(values.amount, device.balance_currency, { allowNegative: true }),
+				note: values.note || undefined
+			})
 		});
 
 		if (result) {
@@ -402,7 +413,7 @@ async function renderTaxes(panel) {
 	const previewResult = h('div');
 	const preview = formFields([
 		{ name: 'country', label: 'Country', value: 'US', placeholder: 'US' },
-		{ name: 'amount', label: 'Price (smallest unit)', type: 'number', min: 0, step: 1, value: 1000 }
+		{ name: 'amount', label: 'Price', value: '10.00', help: 'In currency units, e.g. 0.01 or 10.00.' }
 	]);
 
 	const save = async event => {
@@ -429,7 +440,10 @@ async function renderTaxes(panel) {
 
 		try {
 			const values = preview.getValues();
-			const result = await api.get('ecs/taxes/preview', { country: String(values.country || '').toUpperCase(), amount: values.amount });
+			const country = String(values.country || '').toUpperCase();
+			// Countries whose currency has no decimal places (JPY, KRW, TWD)
+			const currency = { JP: 'JPY', KR: 'KRW', TW: 'TWD' }[country] || 'USD';
+			const result = await api.get('ecs/taxes/preview', { country, amount: parseMoney(values.amount, currency, { allowZero: true }) });
 
 			mount(previewResult, definitionList([
 				['Rate', `${result.rate}% (${result.included ? 'included in the price' : 'added on top'})`],

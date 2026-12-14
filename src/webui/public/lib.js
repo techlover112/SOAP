@@ -741,7 +741,7 @@ export const fmt = {
 		}
 
 		const code = String(currency || '').toUpperCase();
-		const digits = ['JPY', 'KRW', 'TWD', 'CLP', 'CREDIT', 'POINTS'].includes(code) ? 0 : 2;
+		const digits = moneyDigits(code);
 		const value = Number(minor) / (10 ** digits);
 
 		try {
@@ -751,6 +751,69 @@ export const fmt = {
 		}
 	}
 };
+
+/** Decimal places of a currency's smallest unit (same list as src/services/ecs.js). */
+export function moneyDigits(currency) {
+	return ['JPY', 'KRW', 'TWD', 'CLP', 'CREDIT', 'POINTS'].includes(String(currency || '').toUpperCase()) ? 0 : 2;
+}
+
+/**
+ * Parse a money amount typed by the admin ("0.01", "25", "-3.5", "1,234.56") into the
+ * smallest currency unit, exactly (string arithmetic, no floating point).
+ * Throws an Error with a readable message when the text is not a valid amount.
+ */
+export function parseMoney(text, currency, { allowNegative = false, allowZero = false } = {}) {
+	const digits = moneyDigits(currency);
+	const value = String(text === null || text === undefined ? '' : text).trim().replace(/,/g, '');
+	const match = /^(-)?(\d+)(?:\.(\d+))?$/.exec(value);
+
+	if (!match) {
+		throw new Error(`"${text}" is not an amount (examples: ${digits ? '0.01, 5, 12.50' : '1, 500'})`);
+	}
+
+	const [, sign, whole, fraction = ''] = match;
+
+	if (fraction.length > digits) {
+		throw new Error(digits ? `Use at most ${digits} decimal places` : `${currency || 'This currency'} has no decimal places`);
+	}
+
+	const minor = Number(whole) * (10 ** digits) + Number(fraction.padEnd(digits, '0') || 0);
+
+	if (!Number.isSafeInteger(minor)) {
+		throw new Error('Amount is too large');
+	}
+
+	const result = sign ? -minor : minor;
+
+	if (result < 0 && !allowNegative) {
+		throw new Error('Amount cannot be negative');
+	}
+
+	if (result === 0 && !allowZero) {
+		throw new Error('Amount cannot be zero');
+	}
+
+	return result;
+}
+
+/** An amount in the smallest unit as editable text ("25.00", "0.01", "1200"). */
+export function moneyInput(minor, currency) {
+	if (minor === null || minor === undefined || minor === '') {
+		return '';
+	}
+
+	const digits = moneyDigits(currency);
+	const value = Math.trunc(Number(minor));
+
+	if (!digits) {
+		return String(value);
+	}
+
+	const scale = 10 ** digits;
+	const abs = Math.abs(value);
+
+	return `${value < 0 ? '-' : ''}${Math.floor(abs / scale)}.${String(abs % scale).padStart(digits, '0')}`;
+}
 
 /** Platform badge. */
 export function platformBadge(id) {

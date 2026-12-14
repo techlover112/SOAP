@@ -7,7 +7,7 @@
 import {
 	api, h, mount, pageHeader, section, table, button, badge, formDialog, confirmDialog, toast, act, fmt, mono,
 	platformBadge, PLATFORM_OPTIONS, searchBox, pager, download, navigate, definitionList, loading, errorBox,
-	emptyState, modal, copyText, link
+	emptyState, modal, copyText, link, parseMoney, moneyInput, moneyDigits
 } from '../lib.js';
 
 const PAGE_SIZE = 50;
@@ -381,7 +381,7 @@ async function editDevice(device, data, reload) {
 			{ name: 'region', label: 'Region', type: 'select', options: [{ value: '', label: '—' }, ...REGIONS] },
 			{ name: 'language', label: 'Language', placeholder: 'en' },
 			{ name: 'serial_no', label: 'Serial number' },
-			{ name: 'balance', label: 'Balance', type: 'number', min: 0, step: 1, help: 'In the smallest currency unit.' },
+			{ name: 'balance', label: `Balance (${device.currency || 'USD'})`, placeholder: moneyDigits(device.currency) ? '0.00' : '0', help: 'Remaining eShop balance in currency units: as little as 0.01. Use the ECS page to add funds with a transaction record.' },
 			{ name: 'eula_version', label: 'EULA version', type: 'number', min: 0, step: 1 },
 			{ name: 'account_attributes', label: 'Account attributes', type: 'json', help: '[{ "Name": "…", "Value": "…" }] — returned by ECS GetAccountStatus and IAS GetAccountAttributesByProfile.' },
 			{ name: 'notes', label: 'Notes', type: 'textarea', rows: 3 }
@@ -392,12 +392,15 @@ async function editDevice(device, data, reload) {
 			region: device.region || '',
 			language: device.language || '',
 			serial_no: device.serial_no || '',
-			balance: device.balance,
+			balance: moneyInput(device.balance, device.currency),
 			eula_version: device.eula_version,
 			account_attributes: data.account_attributes.length ? data.account_attributes : null,
 			notes: device.notes || ''
 		},
-		onSubmit: values => api.put(`devices/${device.id}`, values)
+		onSubmit: values => api.put(`devices/${device.id}`, {
+			...values,
+			balance: String(values.balance || '').trim() === '' ? undefined : parseMoney(values.balance, device.currency, { allowZero: true })
+		})
 	});
 
 	if (result) {
