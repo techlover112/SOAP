@@ -1,11 +1,11 @@
-// Nintendo Class 2 CA - G3: the public root certificate that signs Nintendo's CDN
-// server certificates (e.g. *.cdn.nintendo.net, used by idbe-wup/idbe-ctr). It is not in
-// public trust stores, so outbound requests to those hosts add it to the trusted CAs.
-// SHA-1 FA:B5:6C:4C:C7:CF:F5:07:1D:40:B6:B0:07:38:61:D2:90:CA:2A:1A (also listed in devkitPro wut nssl.h).
-// Valid until 28 Dec 2049. Source: github.com/larsenv/NintendoCerts (CACERT_NINTENDO_CLASS2_CA_G3.der).
+// Nintendo's public root certificates for its server certificates. They are not in
+// public trust stores, so outbound requests to Nintendo hosts add them to the trusted CAs.
+// Fingerprints match the list in devkitPro wut (include/nsysnet/nssl.h). Both valid until 28 Dec 2049.
+// Source: github.com/larsenv/NintendoCerts (0005001B10054000/scerts/*.der).
 
-module.exports = {
-	NINTENDO_CLASS2_CA_G3: `-----BEGIN CERTIFICATE-----
+// Nintendo Class 2 CA - G3: signs *.cdn.nintendo.net (idbe-wup / idbe-ctr ...).
+// SHA-1 FA:B5:6C:4C:C7:CF:F5:07:1D:40:B6:B0:07:38:61:D2:90:CA:2A:1A
+const NINTENDO_CLASS2_CA_G3 = `-----BEGIN CERTIFICATE-----
 MIIErDCCA5SgAwIBAgIBATANBgkqhkiG9w0BAQsFADCBmjELMAkGA1UEBhMCVVMx
 EzARBgNVBAgTCldhc2hpbmd0b24xIjAgBgNVBAoTGU5pbnRlbmRvIG9mIEFtZXJp
 Y2EsIEluYy4xCzAJBgNVBAsTAklTMSEwHwYDVQQDExhOaW50ZW5kbyBDbGFzcyAy
@@ -31,5 +31,38 @@ y6PoplpfuoJpmoQltuP+hibDk6jSadEH1eK94P/6EnNpRHrgk5z4QVuXLmTi8iM6
 7T5cVtqgXGhTOka6/AquzjrnJZA7q6OjH7soy+Ap4GW5iO3oNbfMcYWT25qVzhgV
 cmm6niKF7yQY59H/XOaPOsL/fZlCRkp+UUxg/yj3bo+A34VSW8xlCu87HlVkKwlJ
 4k5aF4MhHCbunoBTYwGhRC0hIlyvzIzG+Ky56UOimnZwztfJxA91uZzKPkWy5s43
------END CERTIFICATE-----`
+-----END CERTIFICATE-----`;
+
+// Nintendo CA - G3: signs *.wup.shop.nintendo.net (e.g. ccs.wup.shop, which also requires a client certificate).
+// SHA-1 68:A0:77:05:CC:C7:A4:08:41:6E:0E:D7:AD:65:F2:EC:3F:EA:98:62
+const NINTENDO_CA_G3 = `-----BEGIN CERTIFICATE-----
+MIIEIDCCAwigAwIBAgIBATANBgkqhkiG9w0BAQsFADBtMQswCQYDVQQGEwJVUzET
+MBEGA1UECBMKV2FzaGluZ3RvbjEhMB8GA1UEChMYTmludGVuZG8gb2YgQW1lcmlj
+YSBJbmMuMQswCQYDVQQLEwJJUzEZMBcGA1UEAxMQTmludGVuZG8gQ0EgLSBHMzAe
+Fw0xMDAxMjgxNzE2MTFaFw00OTEyMjgxMjAwMDBaMG0xCzAJBgNVBAYTAlVTMRMw
+EQYDVQQIEwpXYXNoaW5ndG9uMSEwHwYDVQQKExhOaW50ZW5kbyBvZiBBbWVyaWNh
+IEluYy4xCzAJBgNVBAsTAklTMRkwFwYDVQQDExBOaW50ZW5kbyBDQSAtIEczMIIB
+IjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAryJ0VBVXKPZv4cr0p5HGoKu+
+ODIKusW2oUe/gaO3cgmarSg1EkkpP9j64ht3tWfOdUCJ8R1CYHNqhYPiwUcGYxwY
+E0+gZAwvD4jEcWpN6fEFDj7Qa6H1eRwtxIXSF1Xd0rp3CskNnJkUrCHXuMzEbIt5
+irSoEr2bPrCDjGHDy3r+FO8bLNI9KceJovbUkXsG3NrYXd6ijx3KVchBOK2BlbDI
+dXrCn6rz6PaEWoLLhSznV4CNmwcRrwW/WIYKSlU2ZbBAR24ULUBzrZ3z0uj9wQxB
+Eiq56PI0uNQVYeSNRIr/V06f25wcx40c6R+RkHayj0Nqg0a2Uq0+NBLQ502CBQID
+AQABo4HKMIHHMB0GA1UdDgQWBBQE097T/fDI68JZkof7H9c+cvjt+TCBlwYDVR0j
+BIGPMIGMgBQE097T/fDI68JZkof7H9c+cvjt+aFxpG8wbTELMAkGA1UEBhMCVVMx
+EzARBgNVBAgTCldhc2hpbmd0b24xITAfBgNVBAoTGE5pbnRlbmRvIG9mIEFtZXJp
+Y2EgSW5jLjELMAkGA1UECxMCSVMxGTAXBgNVBAMTEE5pbnRlbmRvIENBIC0gRzOC
+AQEwDAYDVR0TBAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAreIX0Xp7IyMAk3Kk
+pFosCvwahzRum/YQpVJoG/xDCg7FLTmwsoOcqHVq+7j2Se95GyUAHUK/w8ua9JmU
+xOA3AouJpyBdjieZz4hpPEbUOYKqKssoWbhnmgn0kTzoOptpTzl6AzowAy59UVdJ
+eJ6EOQy9gGfnBRWRS+bXE79j8IQuLh/41ED/EXYRrNWswByWybgRlmvxYe0RZbaE
+MeIurPFOFV/7+3JkZY7cGUBMwqjiou9/9QBHGPvyNhGU34aUoB9vJI164WsMfDXp
+3K7XdX8WCVY0eks4g9LhLrzDmCrdQByABT0TkmhpYykJOQaWVfWzRLJ0qCirZrDQ
+Qfma0w==
+-----END CERTIFICATE-----`;
+
+module.exports = {
+	NINTENDO_CLASS2_CA_G3,
+	NINTENDO_CA_G3,
+	NINTENDO_ROOTS: [NINTENDO_CLASS2_CA_G3, NINTENDO_CA_G3]
 };

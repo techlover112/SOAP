@@ -1,14 +1,14 @@
 // Outbound HTTP(S) requests to Nintendo's servers (CDN downloader, IDBE mirror).
 //
-// - TLS verification always stays on. Nintendo's CDN hosts use certificates
-//   from Nintendo's own root ("Nintendo Class 2 CA - G3"), so that public root
-//   is added to the normal trusted CAs (setting upstream.trustNintendoCa).
+// - TLS verification always stays on. Nintendo's hosts use certificates from
+//   Nintendo's own roots ("Nintendo CA - G3", "Nintendo Class 2 CA - G3"), so
+//   those public roots are added to the normal trusted CAs (upstream.trustNintendoCa).
 // - Proxies from the standard environment variables are honoured
 //   (HTTPS_PROXY / HTTP_PROXY / NO_PROXY), via CONNECT for https URLs.
 // - An optional client certificate (PEM file containing the certificate and its
 //   private key) can be configured for upstreams that require one
-//   (setting upstream.clientCertFile, a path relative to the data folder). None of
-//   Nintendo's public CDN/IDBE hosts needed one when this was written.
+//   (setting upstream.clientCertFile, a path relative to the data folder). Verified
+//   Dec 2026: the IDBE hosts need none; ccs.wup.shop.nintendo.net (https) requires one.
 
 const fs = require('fs');
 const net = require('net');
@@ -17,12 +17,12 @@ const path = require('path');
 const http = require('http');
 const https = require('https');
 const settingsModule = require('../database/settings');
-const { NINTENDO_CLASS2_CA_G3 } = require('./nintendo-ca');
+const { NINTENDO_CLASS2_CA_G3, NINTENDO_ROOTS } = require('./nintendo-ca');
 
 settingsModule.define('upstream.trustNintendoCa', {
 	group: 'Upstream',
 	default: true,
-	description: 'Trust Nintendo\'s public root certificate (Nintendo Class 2 CA - G3) for downloads from Nintendo\'s servers. Their CDN/IDBE hosts use it; verification stays on either way.'
+	description: 'Trust Nintendo\'s public root certificates (Nintendo CA - G3, Nintendo Class 2 CA - G3) for downloads from Nintendo\'s servers, whose certificates they sign. Verification stays on either way.'
 });
 
 settingsModule.define('upstream.clientCertFile', {
@@ -135,7 +135,7 @@ function tlsOptions(app) {
 	const trustNintendo = app ? app.settings.get('upstream.trustNintendoCa') : true;
 
 	if (trustNintendo) {
-		options.ca = [...defaultCaList(), NINTENDO_CLASS2_CA_G3];
+		options.ca = [...defaultCaList(), ...NINTENDO_ROOTS];
 	}
 
 	const certFile = app ? String(app.settings.get('upstream.clientCertFile') || '').trim() : '';
