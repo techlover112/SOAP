@@ -10,7 +10,22 @@ env:
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+
   build-publish:
+    needs: test
     env:
       SHOULD_PUSH_IMAGE: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/dev')) || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
@@ -20,6 +35,9 @@ jobs:
       packages: write
 
     steps:
+      - name: Set import
+        uses: actions/checkout@v4
+        
       - name: Set up QEMU for Docker
         uses: docker/setup-qemu-action@v3
 

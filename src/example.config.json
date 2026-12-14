@@ -1,5 +1,24 @@
 {
 	"http": {
-		"port": 80
+		"port": 80,
+		"trustProxy": false
+	},
+	"paths": {
+		"titles": "titles",
+		"data": "data"
+	},
+	"webui": {
+		"enabled": true,
+		"path": "/admin",
+		"hostnames": [],
+		"sessionHours": 12,
+		"maxUploadBytes": 0
+	},
+	"admin": {
+		"username": "admin",
+		"password": ""
+	},
+	"soap": {
+		"maxBodyBytes": 1048576
 	}
 }

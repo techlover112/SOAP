@@ -1,0 +1,44 @@
+/* Pushmore page (src/webui/public/pages/pushmore.js) */
+.pm-ids { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+.pm-id { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 16px; min-width: 150px; box-shadow: var(--shadow); }
+.pm-id .value { font-family: var(--mono); font-size: 24px; font-weight: 700; line-height: 1.2; }
+.pm-id .label { color: var(--muted); font-size: 12px; }
+.pm-id .sub { color: var(--muted); font-size: 11.5px; font-family: var(--mono); }
+.pm-id.accent { border-color: var(--accent); }
+.pm-id.warn { border-color: var(--warn); }
+.pm-pill { display: inline-flex; align-items: baseline; gap: 4px; font-family: var(--mono); font-size: 12.5px; padding: 1px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-2); white-space: nowrap; }
+.pm-pill b { font-size: 13.5px; }
+.pm-pill.none { color: var(--muted); }
+.pm-listid { font-family: var(--mono); font-size: 16px; font-weight: 700; }
+.pm-actions { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+.pm-title { display: grid; gap: 1px; }
+.pm-title .ids { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+.pm-steps { margin: 0 0 12px; padding-left: 20px; }
+.pm-steps li { margin-bottom: 4px; }
+.pm-hex { font-family: var(--mono); font-size: 18px; letter-spacing: 1px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 10px 14px; display: inline-block; margin-bottom: 12px; overflow-wrap: anywhere; }
+.pm-hex.small { font-size: 13px; padding: 4px 8px; margin: 0; letter-spacing: 0.5px; }
+.pm-regions { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); }
+.pm-region h3 { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: 0; }
+.pm-region select, .pm-inline select { width: auto; max-width: 260px; padding: 3px 6px; }
+.pm-picker-results { max-height: 46vh; overflow-y: auto; margin-bottom: 10px; }
+.pm-picker-options { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); margin-top: 10px; }
+.pm-task-form .form-fields { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+.pm-task-form .field.wide, .pm-task-form .field.checkbox { grid-column: 1 / -1; }
+.pm-diff { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.pm-diff .added { color: var(--ok); }
+.pm-diff .removed { color: var(--danger); }
+.pm-diff .modified { color: var(--warn); }
+.pm-evidence { margin: 6px 0 10px; padding-left: 20px; }
+.pm-trial-form { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); align-items: end; margin-bottom: 10px; }
+.pm-trial-form .field select, .pm-trial-form .field input { width: 100%; }
+.pm-trace td { white-space: nowrap; }
+.pm-trace td.note { white-space: normal; }
+.pm-diagnosis { margin-bottom: 12px; }
+.pm-diagnosis ul { margin: 6px 0 0; padding-left: 20px; }
+.pm-order { display: inline-flex; gap: 2px; }
+.pm-order .btn { padding: 0 6px; }
+.table tr.pm-disabled td { opacity: 0.55; }
+.pm-diff-lines { margin: 8px 0 0; padding-left: 18px; font-family: var(--mono); font-size: 12.5px; max-height: 30vh; overflow-y: auto; }
+.pm-diff-lines .added { color: var(--ok); }
+.pm-diff-lines .removed { color: var(--danger); }
+.pm-diff-lines .modified { color: var(--warn); }

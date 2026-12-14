@@ -7,50 +7,131 @@
 </p>
 
 # Overview
-The SOAP server contains several key services for the WiiU and 3DS, including NUS (NetUpdateSOAP, aka Nintendo Update Server) and ECS which serves title tickets and other data for the eShop
+The SOAP server replaces the Wii U and 3DS eShop backend services:
 
-# How to use
-This repo does not come with any titles or tickets by default. To serve titles and tickets, create a `titles` folder in the root of the repo. In the `titles` folder create 2 sub-folders, `wup` and `ctr`, for the WiiU and 3DS respectively. Inside each of these folders create 3 more sub-folders, `aoc`, `patch` and `title`, for DLC, updates, and base titles respectively. Create a folder named the title ID for the title you wish to serve in it's correct folder, and place the `title.tmd`, `title.tik` and encrypted contents inside.
+| Service | What it does |
+| --- | --- |
+| **NUS** (NetUpdateSOAP) | System updates: title lists, title hash, common tickets |
+| **IAS** (IdentityAuthenticationSOAP) | Console registration, device tokens, IVS data, system transfers |
+| **ECS** (ECommerceSOAP) | eShop accounts, owned tickets (TIVs), ticket downloads, balance, eCards, purchase history |
+| **CAS** (CatalogingSOAP) | Catalog data: titles, items, prices, content sets, messages |
+| **CCS / CDN** | Title content (`tmd`, `cetk`, `.app`, `.h3`) for both the eShop and system CDNs |
+| **IDBE** | Title icon and name data |
 
-Your directory structure should look something like:
+Everything is managed from a **web UI** at `/admin/`. It covers:
+- the title database and the raw CDN files
+- the ticket library and known tickets (purchase records)
+- devices and their accounts
+- ECS (eCards, balances, taxes), the CAS catalog and NUS update lists
+- icons (IDBE) and a downloader for Nintendo's CDN
+- custom domains, a SOAP request log with response overrides, and settings
+
+All data lives in a SQLite database (Node's built-in `node:sqlite`, no native modules).
+
+# Running
+
+## Docker (recommended)
+```bash
+docker compose -f docker-compose.example.yml up -d
+```
+Everything is served on **port 80** inside the container: SOAP services, CDNs, IDBE and the web UI. Map it to whichever host port you like, for example `-p 8080:80`. Persist these two volumes:
+
+| Path | Contents |
+| --- | --- |
+| `/home/node/app/titles` | Raw CDN content (see [Titles folder](#titles-folder)) |
+| `/home/node/app/data` | `soap.db` (database: tickets, purchase records, devices, catalog, settings...) |
+
+On first start an admin account is created. Set `SOAP_ADMIN_USERNAME` / `SOAP_ADMIN_PASSWORD`, or read the generated password from the container log. You can change it later in the web UI (Settings) or with `npm run admin -- set-password <user>`.
+
+## Without Docker
+Requires Node.js 24 (22.13+ also works).
+```bash
+npm ci
+npm start
+```
+Optional configuration goes in `src/config.json` (see `src/example.config.json`). Environment variables override it:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `SOAP_PORT` | `80` | HTTP port |
+| `SOAP_TITLES_DIR` | `titles` | Raw CDN content folder |
+| `SOAP_DATA_DIR` | `data` | Database folder |
+| `SOAP_ADMIN_USERNAME` / `SOAP_ADMIN_PASSWORD` | `admin` / generated | Initial admin account |
+| `SOAP_WEBUI_ENABLED` | `true` | Serve the web UI |
+| `SOAP_WEBUI_PATH` | `/admin` | Web UI URL prefix |
+| `SOAP_WEBUI_HOSTNAMES` | (any) | Comma-separated hostnames the web UI answers on |
+| `SOAP_TRUST_PROXY` | `false` | Express `trust proxy` value when behind a reverse proxy |
+
+Run the tests with `npm test` and the linter with `npm run lint`.
+
+# Domains
+Consoles reach each service by hostname. By default the server accepts Nintendo's names: `ecs.wup.shop.<anything>` and `ecs.c.shop.<anything>` route to the Wii U and 3DS ECS, and the same pattern works for `ias`, `cas`, `nus`, `ccs`, `ccs.cdn`, `nus.cdn` and `idbe-wup.cdn`/`idbe-ctr.cdn`. The **Domains** page lets you give every service its own hostnames (for example `ecs.wup.shop.example.com`, or a wildcard like `*.wiiu.example.com`):
+- The first hostname of each service is the one consoles are told to use, in the ECS `ServiceURLs` and the NUS content prefixes.
+- The page can fill every service from a base domain.
+- It also generates DNS / hosts-file entries for your server's IP.
+
+When a request's hostname doesn't identify the console, the platform comes from the request's DeviceId or User-Agent, or from the title ID for CDN requests.
+
+# Titles folder
+Title files can be uploaded from the web UI: the Titles page, the Raw CDN browser, or the CDN downloader. You can also place them yourself:
 
 ```
-/
-├── src/
-│   └── ....
-├── titles/
-│   ├── wup/
-│   │   ├── aoc/
-│   │   ├── patch/
-│   │   └── title/
-│   │       └── 0005000b10151a00/
-│   │           ├── title.tmd
-│   │           ├── title.tik
-│   │           ├── 00000000.app
-│   │           ├── 00000000.h3
-│   │           └── ....
-│   └── ctr/
-│       ├── aoc/
-│       ├── patch/
-│       └── title/
-│           └── 00040000001D7E00/
-│               ├── title.tmd
-│               ├── title.tik
-│               └── 00000000.app
+titles/
+├── wup/                      Wii U
+│   ├── title/  patch/  aoc/  demo/  system/
+│   │   └── 0005000010101A00/
+│   │       ├── title.tmd     latest TMD (tmd.<version> files are served for specific versions)
+│   │       ├── title.tik     ticket (imported into the ticket library automatically)
+│   │       ├── cetk          common ticket, if any
+│   │       ├── 00000000.app
+│   │       ├── 00000000.h3
+│   │       └── ...
+│   └── idbe/                 icon data: <TITLEID>.idbe, <TITLEID>-<version>.idbe
+└── ctr/                      3DS (same layout)
 ```
 
-## Disclaimer
-This can theoretically server titles for the 3DS. However it is difficult to test this functionality without fulling working Samurai and Ninja servers. The Hokage repo, https://github.com/PretendoNetwork/Hokage, is being developed for this purpose but it is not yet usable
+The folder is chosen from the title ID: `title` (`00050000`/`00040000`), `patch` (`0005000E`/`0004000E`), `aoc` (`0005000C`/`0004000C`), `demo` (`00050002`/`00040002`) and `system` for everything else. Title ID folder names are matched case-insensitively.
 
-# NOTE FOR SERVING TICKETS
-### At the moment tickets use a hard-coded path! This is because the WiiU and 3DS request tickets from ECS using a TIV (ticket ID), not the title ID. These TIVs are unique per-ticket per-owner and are generated randomly when a title is purchased by a user, whom the ticket is then assigned. Because of this, there is no standard for converting a TIV->title ID without already knowing which title a TIV is for. In the future this repo will support a JSON config or a database to get this data dynamically, however at the moment you must edit each `ecs.js` file to manually check the requested TIV and serve the correct ticket!
+# Tickets and known purchases
+Consoles ask ECS for tickets by **ticket ID** (sent as "TIVs": `<ticketId>.<version>`). These IDs are unique per purchase, so the server keeps **purchase records** ("known tickets"). Each record ties a ticket ID to a title, an owning device and the ticket file that is served for it.
+
+- Upload tickets on the **Ticket library** page: personal tickets dumped from your own consoles, and `cetk` common tickets. Files in `titles/` are imported at startup.
+- A personal ticket creates a purchase record automatically. That record goes to the device whose console ID matches the ticket's, now or as soon as that console registers.
+- The **Known tickets** page lists, edits, revokes, assigns, imports and exports purchase records. It also shows the ticket IDs consoles asked for that the server doesn't know.
+- Each console's TIV list (`GetAccountStatus`, `AccountListETicketIds`) comes from its records. That stops the 3DS from hiding installed titles, which used to happen when the server sent an empty list.
+
+The server only ever serves ticket files exactly as they were uploaded. It never creates, modifies or personalizes tickets. A personal ticket only works on the console it was issued to.
+
+# CDN downloader
+The **CDN downloader** page mirrors titles from Nintendo's CDN into `titles/`, ready to serve to consoles. It fetches:
+- the TMD
+- the encrypted contents (`.app`) and, on Wii U, the `.h3` hash files
+- the `cetk` when the CDN publishes one (system titles and some free titles)
+- optionally, the title's icon data
+
+It does not use title keys and does not create tickets. Titles that need a purchased ticket can only be installed by a console whose own ticket is in the ticket library.
+
+# Web UI security
+The web UI requires a login. It sets session cookies (`HttpOnly`, `SameSite=Strict`), requires a CSRF token on every change, rate-limits failed logins, and sends a strict Content Security Policy. Expose it to the internet only over HTTPS (behind a reverse proxy), or restrict it with `SOAP_WEBUI_HOSTNAMES`.
 
 # :warning: WARNING FOR 3DS USERS
-## USING THIS SERVER WITH A 3DS MAY APPEAR TO HAVE DELETED YOUR ALREADY INSTALLED TITLES. YOUR TITLES ARE NOT DELETED, THEIR CONTENT IS STILL ON YOUR CONSOLE/SD CARD. THEY ARE SIMPLY HIDDEN FROM THE HOME SCREEN. TO GET THE TITLES TO APPEAR AGAIN, USE `faketik` BY `ihaveamac` (https://github.com/ihaveamac/faketik, SEE THE FAKETIK NOTICE BELOW)
+## A 3DS DELETES TICKETS THAT ARE NOT IN THE TIV LIST THE SERVER SENDS. YOUR TITLES ARE NOT DELETED: THEIR CONTENT STAYS ON THE SD CARD, BUT THEY ARE HIDDEN FROM THE HOME MENU.
 
-## THIS IS  DUE TO A SIDE EFFECT OF HOW THE 3DS HANDLES THE TIV LIST FROM THE SOAP SERVER. WHEN THE 3DS GETS A TIV LIST FROM THE SOAP SERVER, IT WILL CHECK IF THE LIST CONTAINS ANY TICKETS IT DOES NO HAVE INSTALLED. IF IT FINDS SEES A TICKET IS MISSING, IT WILL TRY TO DOWNLOAD IT. HOWEVER THE OPPOSITE IS ALSO TRUE. IF THE 3DS HAS A TICKET INSTALLED THAT WAS NOT SENT IN THE TIV LIST, IT WILL DELETE IT FROM THE TICKET DATABASE, WHICH HIDES THE TITLE FROM THE HOME SCREEN. THE ONLY WAY AROUND THIS IS FOR THIS SERVER TO HAVE KNOWLEDGE OF EVERY USERS TIV LIST, WHICH IS NOT CURRENTLY POSSIBLE. AGAIN, YOUR TITLE IS NOT DELETED. ONLY THE TICKET WAS. YOUR TITLE CONTENTS IS STILL ON YOUR CONSOLE
+When a 3DS syncs, it downloads tickets that are in the server's TIV list but missing on the console. It also deletes tickets that are installed but not in the list. Before connecting a 3DS:
+1. Dump the console's tickets.
+2. Upload them to the Ticket library.
+3. Check on the Known tickets page that they are assigned to that console.
 
-## THIS DOES NOT AFFECT THE WIIU, THIS IS ONLY AN ISSUE ON THE 3DS
+If titles were already hidden, upload the dumped tickets and sync again. `faketik` by `ihaveamac` (https://github.com/ihaveamac/faketik) can also restore them, but see the warning below.
 
 # :warning: FAKETIK WARNING
 ## FAKETIK WORKS BY INSTALLING FAKE TICKETS TO YOUR CONSOLE TO MAKE HIDDEN TITLES REAPPEAR. HOWEVER IT DOES NOT CREATE _VALID_ TICKETS. THIS MEANS THAT TICKETS MADE BY FAKETIK CAN **NOT** BE USED TO DECRYPT CDN CONTENTS. IF YOU USE FAKETIK AND THEN DELETE A TITLE FROM YOUR CONSOLE/SD CARD, YOU WILL NEED TO ALSO USE HOMEBREW TO REMOVE THE FAKE TICKET AND CONNECT BACK TO NINTENDO'S SERVERS TO RE-DOWNLOAD THE LEGIT TICKET. OTHERWISE YOUR 3DS WILL THINK IT STILL HAS A TICKET FOR THE TITLE, AND TRYING TO RE-INSTALL A TITLE FROM THE ESHOP WILL FAIL AS IT CANNOT BE DECRYPTED WITH THE FAKE TICKET. PLEASE BE MINDFUL OF THIS
+
+# Protocol notes
+Request and response formats follow what is publicly documented by real clients and earlier replacement servers:
+- [kinnay/NintendoClients wiki](https://github.com/kinnay/NintendoClients/wiki) (method lists, NUS, IDBE)
+- cleaninty (a 3DS client of the real eShop SOAP servers)
+- Cemu (a Wii U client of IAS/ECS/NUS and the CDN)
+- shopdeck / ReviveShop, and nusserver
+
+Where a method's format is not publicly documented, the server sends a structurally consistent response and marks it as inferred in the code. The **Response overrides** page can append XML to any action's response, replace it, or force an error, without code changes.

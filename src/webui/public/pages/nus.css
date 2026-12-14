@@ -1,0 +1,13 @@
+/* NUS page (src/webui/public/pages/nus.js) */
+.nus-block { display: block; margin-top: 2px; }
+.nus-wrap { word-break: break-all; white-space: pre-wrap; }
+.nus-num { text-align: right; white-space: nowrap; }
+.nus-actions { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+.nus-viewswitch { display: inline-flex; gap: 4px; }
+.nus-scope .toolbar { margin-bottom: 8px; }
+.nus-scope label { display: flex; align-items: center; gap: 6px; }
+.nus-scope label span { font-weight: 600; }
+.nus-scope p { margin: 0; }
+tr.nus-disabled td { opacity: 0.55; }
+tr.nus-current td { background: var(--surface-2); }
+.stat .nus-wrap { font-size: 13px; }

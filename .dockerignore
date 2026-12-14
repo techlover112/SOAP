@@ -4,3 +4,8 @@ node_modules
 dist
 logs
 config.json
+data
+titles
+test
+coverage
+.github
