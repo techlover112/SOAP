@@ -14,6 +14,7 @@ const { loadServices } = require('./services');
 const { createSoapRouter } = require('./soap');
 const { createCdnRouter } = require('./cdn');
 const { createIdbeRouter } = require('./idbe');
+const { createPushmoreRouter } = require('./pushmore');
 const { createWebUi } = require('./webui');
 const defaultLogger = require('./logger');
 
@@ -91,6 +92,7 @@ function createApp(options = {}) {
 	app.use(createSoapRouter(shared));
 	app.use(createCdnRouter(shared));
 	app.use(createIdbeRouter(shared));
+	app.use(createPushmoreRouter(shared));
 
 	// Web UI
 	if (config.webui.enabled) {

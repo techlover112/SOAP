@@ -129,3 +129,17 @@ test('custom domains route requests and build console URLs', async t => {
 	fs.writeFileSync(path.join(dir, '00000000.app'), Buffer.from('3ds'));
 	assert.equal((await app.cdn('ctr', '0004000000030800', '00000000', { host: 'cdn3ds.mydomain.net' })).body.toString(), '3ds');
 });
+
+test('pushmore host kinds exist on Wii U only', async t => {
+	const app = await startTestApp();
+	t.after(() => app.close());
+	const { domains } = app.app.services;
+
+	assert.equal(domains.url('wup', 'pushmore', '/pushmore/r/x'), 'http://pushmore.wup.shop.nintendo.net/pushmore/r/x');
+	assert.equal(domains.url('wup', 'pushmo'), 'https://pushmo.wup.shop.nintendo.net');
+	assert.deepEqual(domains.match('pushmo.wup.shop.example.com'), { platform: 'wup', kind: 'pushmo', configured: false });
+	assert.deepEqual(domains.match('pushmore.wup.shop.example.com'), { platform: 'wup', kind: 'pushmore', configured: false });
+	assert.equal(domains.describe().platforms.find(p => p.platform === 'ctr').services.some(s => s.kind === 'pushmore'), false);
+	assert.equal(domains.suggestForBaseDomain('example.com').wup.pushmo[0], 'pushmo.wup.shop.example.com');
+	assert.equal(domains.suggestForBaseDomain('example.com').ctr.pushmo, undefined);
+});

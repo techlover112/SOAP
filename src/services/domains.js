@@ -12,7 +12,7 @@
 // (ecs.wup.shop.<anything>), as earlier versions of this server did.
 
 const settingsModule = require('../database/settings');
-const { PLATFORMS, PLATFORM_IDS, HOST_KINDS, HOST_KIND_LABELS, matchHost } = require('../lib/platforms');
+const { PLATFORMS, PLATFORM_IDS, HOST_KINDS, HOST_KIND_LABELS, hostKindsFor, matchHost } = require('../lib/platforms');
 
 const DEFAULT_SCHEMES = {
 	ecs: 'https',
@@ -22,7 +22,10 @@ const DEFAULT_SCHEMES = {
 	ccs: 'https',
 	ccsCdn: 'http',
 	nusCdn: 'http',
-	idbe: 'https'
+	idbe: 'https',
+	// Firmware defaults: http://pushmore.wup.shop.nintendo.net and https://pushmo.wup.shop.nintendo.net
+	pushmore: 'http',
+	pushmo: 'https'
 };
 
 settingsModule.define('domains.hosts', {
@@ -79,7 +82,7 @@ function create(app) {
 			for (const platform of PLATFORM_IDS) {
 				hosts[platform] = {};
 
-				for (const kind of HOST_KINDS) {
+				for (const kind of hostKindsFor(platform)) {
 					const value = stored[platform] && stored[platform][kind];
 					const list = Array.isArray(value) ? value : (typeof value === 'string' && value ? [value] : []);
 
@@ -102,7 +105,7 @@ function create(app) {
 			for (const platform of PLATFORM_IDS) {
 				clean[platform] = {};
 
-				for (const kind of HOST_KINDS) {
+				for (const kind of hostKindsFor(platform)) {
 					const raw = input && input[platform] ? input[platform][kind] : undefined;
 					const list = Array.isArray(raw) ? raw : (typeof raw === 'string' ? raw.split(/[\s,]+/) : []);
 					const hosts = [];
@@ -158,7 +161,7 @@ function create(app) {
 			for (const platform of PLATFORM_IDS) {
 				hosts[platform] = {};
 
-				for (const kind of HOST_KINDS) {
+				for (const kind of hostKindsFor(platform)) {
 					hosts[platform][kind] = [`${PLATFORMS[platform].hosts[kind]}.${base}`];
 				}
 			}
@@ -210,7 +213,7 @@ function create(app) {
 			let wildcard = null;
 
 			for (const platform of PLATFORM_IDS) {
-				for (const kind of HOST_KINDS) {
+				for (const kind of hostKindsFor(platform)) {
 					for (const pattern of hosts[platform][kind]) {
 						if (!pattern.startsWith('*.') && hostMatches(pattern, host)) {
 							return { platform, kind, configured: true };
@@ -234,7 +237,7 @@ function create(app) {
 
 		/** Hostname consoles should use for a service (first configured, else Nintendo's). */
 		publicHost(platform, kind) {
-			const configured = service.getHosts()[platform][kind].find(host => !host.startsWith('*.'));
+			const configured = (service.getHosts()[platform][kind] || []).find(host => !host.startsWith('*.'));
 
 			return configured || PLATFORMS[platform].officialHosts[kind];
 		},
@@ -268,7 +271,7 @@ function create(app) {
 				platforms: PLATFORM_IDS.map(platform => ({
 					platform,
 					name: PLATFORMS[platform].name,
-					services: HOST_KINDS.map(kind => ({
+					services: hostKindsFor(platform).map(kind => ({
 						kind,
 						label: HOST_KIND_LABELS[kind],
 						hosts: hosts[platform][kind],

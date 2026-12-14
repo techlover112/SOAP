@@ -17,7 +17,11 @@ const PLATFORMS = {
 			ccs: 'ccs.wup.shop',
 			ccsCdn: 'ccs.cdn.wup.shop',
 			nusCdn: 'nus.cdn.wup.shop',
-			idbe: 'idbe-wup.cdn'
+			idbe: 'idbe-wup.cdn',
+			// Pushmore automatic title delivery (Wii U only): revision record on pushmore.*,
+			// delivery-task lists on pushmo.* (the spelling really differs)
+			pushmore: 'pushmore.wup.shop',
+			pushmo: 'pushmo.wup.shop'
 		},
 		// Nintendo's original hostnames (defaults for the URLs handed to consoles)
 		officialHosts: {
@@ -28,7 +32,9 @@ const PLATFORMS = {
 			ccs: 'ccs.wup.shop.nintendo.net',
 			ccsCdn: 'ccs.cdn.wup.shop.nintendo.net',
 			nusCdn: 'nus.cdn.wup.shop.nintendo.net',
-			idbe: 'idbe-wup.cdn.nintendo.net'
+			idbe: 'idbe-wup.cdn.nintendo.net',
+			pushmore: 'pushmore.wup.shop.nintendo.net',
+			pushmo: 'pushmo.wup.shop.nintendo.net'
 		},
 		// Upper 32 bits of a title ID -> CDN folder ("category")
 		titleTypes: {
@@ -112,8 +118,8 @@ const CATEGORIES = ['title', 'patch', 'aoc', 'demo', 'system'];
 // SOAP service codes
 const SERVICES = ['nus', 'ias', 'ecs', 'cas'];
 
-// Every hostname kind a platform answers on (keys of PLATFORMS[x].hosts)
-const HOST_KINDS = ['ecs', 'ias', 'cas', 'nus', 'ccs', 'ccsCdn', 'nusCdn', 'idbe'];
+// Every hostname kind any platform answers on (each platform's own list is hostKindsFor(platform))
+const HOST_KINDS = ['ecs', 'ias', 'cas', 'nus', 'ccs', 'ccsCdn', 'nusCdn', 'idbe', 'pushmore', 'pushmo'];
 
 const HOST_KIND_LABELS = {
 	ecs: 'ECS (ECommerceSOAP)',
@@ -123,8 +129,17 @@ const HOST_KIND_LABELS = {
 	ccs: 'CCS (uncached content)',
 	ccsCdn: 'CCS CDN (cached content)',
 	nusCdn: 'NUS CDN (system content)',
-	idbe: 'IDBE (icon data)'
+	idbe: 'IDBE (icon data)',
+	pushmore: 'Pushmore (delivery revision)',
+	pushmo: 'Pushmo (delivery task lists)'
 };
+
+/** Host kinds a platform has (the 3DS has no Pushmore). */
+function hostKindsFor(platformId) {
+	const platform = PLATFORMS[platformId];
+
+	return platform ? HOST_KINDS.filter(kind => platform.hosts[kind]) : [];
+}
 
 const SERVICE_PATHS = {
 	ecs: '/ecs/services/ECommerceSOAP',
@@ -265,6 +280,7 @@ module.exports = {
 	SERVICES,
 	HOST_KINDS,
 	HOST_KIND_LABELS,
+	hostKindsFor,
 	SERVICE_PATHS,
 	SERVICE_NAMES,
 	getPlatform,
