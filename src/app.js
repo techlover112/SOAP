@@ -15,7 +15,7 @@ const { createSoapRouter } = require('./soap');
 const { createCdnRouter } = require('./cdn');
 const { createIdbeRouter } = require('./idbe');
 const { createPushmoreRouter } = require('./pushmore');
-const { createWebUi } = require('./webui');
+const { createWebUi, servesAdminHost } = require('./webui');
 const defaultLogger = require('./logger');
 
 settingsModule.define('tickets.scanOnStartup', {
@@ -99,7 +99,7 @@ function createApp(options = {}) {
 		app.use(config.webui.path, createWebUi(shared));
 
 		// Send browsers that open the server's root to the web UI
-		app.get('/', (request, response) => response.redirect(`${config.webui.path}/`));
+		app.get('/', (request, response, next) => servesAdminHost(shared, request.hostname) ? response.redirect(`${config.webui.path}/`) : next());
 	}
 
 	// 404 handler

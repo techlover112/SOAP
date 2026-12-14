@@ -13,7 +13,7 @@
 // (see ./xml.js for value rules), or throws ctx.fail(code, message[, fields]).
 
 const crypto = require('crypto');
-const { childrenXml, raw, escapeText } = require('./xml');
+const { childrenXml, escapeText } = require('./xml');
 const { readBody, parseEnvelope, serviceFromHeader, textOf, SoapParseError } = require('./request');
 const { SoapError } = require('./errors');
 const settingsModule = require('../database/settings');
@@ -211,6 +211,51 @@ function buildResponse({ service, action, ctx, errorCode, errorMessage, standby,
 	return `<?xml version="1.0" encoding="utf-8"?><soapenv:Envelope ${RESPONSE_NAMESPACES}><soapenv:Body><${action}Response xmlns="urn:${service}.wsapi.broadon.com">${inner}</${action}Response></soapenv:Body></soapenv:Envelope>`;
 }
 
+// Used by the dispatcher and the isolated admin preview.
+async function methodResult(ctx, actions, override) {
+	const { action } = ctx;
+	const handler = Object.prototype.hasOwnProperty.call(actions, action) ? actions[action] : null;
+
+	let errorCode = 0;
+	let errorMessage = null;
+	let body = {};
+	let handled = Boolean(handler);
+
+	if (override && override.mode === 'replace') {
+		handled = true;
+		errorCode = override.error_code || 0;
+		errorMessage = override.error_message || null;
+		body = override.xml || '';
+	} else if (handler) {
+		try {
+			body = (await handler(ctx)) || {};
+		} catch (error) {
+			if (!(error instanceof SoapError)) {
+				throw error;
+			}
+
+			errorCode = error.code;
+			errorMessage = error.message;
+			body = error.fields || {};
+		}
+
+	} else {
+		ctx.logger.warn(`[SOAP] Unhandled ${ctx.service.toUpperCase()} action ${action} (${ctx.platform})`);
+		errorCode = 1;
+		errorMessage = `Unsupported operation ${action}`;
+	}
+
+	if (override && override.mode === 'append') {
+		if (override.error_code !== null) {
+			errorCode = override.error_code;
+			errorMessage = override.error_message;
+		}
+		body = childrenXml(body) + override.xml;
+	}
+
+	return { errorCode, errorMessage, body, handled };
+}
+
 function findOverride(db, platform, service, action) {
 	try {
 		return db.get(`SELECT * FROM soap_overrides
@@ -284,6 +329,8 @@ function createSoapEndpoint(app, handlerModule) {
 		? handlerModule.redactRequestElements.filter(name => /^[A-Za-z][A-Za-z0-9_]*$/.test(name))
 		: [];
 
+	const sensitive = [...redactions, 'DeviceToken', 'AccountToken', 'TargetDeviceToken', 'DeviceCert', 'DeviceCertificate', 'IVSData', 'IVS', 'Password', 'ETicket', 'ETickets', 'CommonETicket', 'ECardId', 'Challenge'];
+
 	return async function soapEndpoint(request, response, next) {
 		const started = Date.now();
 		let requestXml = '';
@@ -307,8 +354,8 @@ function createSoapEndpoint(app, handlerModule) {
 				ip: request.ip,
 				userAgent: request.get('user-agent'),
 				host: request.hostname,
-				requestXml: redactXml(requestXml, redactions),
-				responseXml: xml,
+				requestXml: redactXml(requestXml, sensitive),
+				responseXml: redactXml(xml, sensitive),
 				...details
 			});
 		};
@@ -330,44 +377,7 @@ function createSoapEndpoint(app, handlerModule) {
 
 			const standby = Boolean(app.settings.get(`${service}.standbyMode`));
 			const override = findOverride(app.db, platform, service, action);
-			const handler = Object.prototype.hasOwnProperty.call(actions, action) ? actions[action] : null;
-
-			let errorCode = 0;
-			let errorMessage = null;
-			let body = {};
-			let handled = Boolean(handler);
-
-			if (override && override.mode === 'replace') {
-				handled = true;
-				errorCode = override.error_code || 0;
-				errorMessage = override.error_message || null;
-				body = raw(override.xml || '');
-			} else if (handler) {
-				try {
-					body = (await handler(ctx)) || {};
-				} catch (error) {
-					if (!(error instanceof SoapError)) {
-						throw error;
-					}
-
-					errorCode = error.code;
-					errorMessage = error.message;
-					body = error.fields || {};
-				}
-
-				if (override) {
-					if (override.error_code) {
-						errorCode = override.error_code;
-						errorMessage = override.error_message || errorMessage;
-					}
-
-					body = childrenXml(body) + (override.xml || '');
-				}
-			} else {
-				app.logger.warn(`[SOAP] Unhandled ${service.toUpperCase()} action ${action} (${platform})`);
-				errorCode = 1;
-				errorMessage = `Unsupported operation ${action}`;
-			}
+			const { errorCode, errorMessage, body, handled } = await methodResult(ctx, actions, override);
 
 			const xml = buildResponse({ service, action, ctx, errorCode, errorMessage, standby, standbyField, body });
 
@@ -396,6 +406,7 @@ function createSoapEndpoint(app, handlerModule) {
 }
 
 module.exports = {
+	methodResult,
 	createSoapEndpoint,
 	redactXml,
 	buildResponse,

@@ -186,7 +186,8 @@ async function startTestApp(options = {}) {
 		overrides: {
 			paths: { titles: titlesDir, data: dataDir },
 			admin: { username: 'admin', password: adminPassword },
-			...(options.config || {})
+			...(options.config || {}),
+			webui: { hostnames: ['127.0.0.1'], ...options.config?.webui }
 		}
 	});
 

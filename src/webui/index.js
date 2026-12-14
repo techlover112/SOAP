@@ -1,7 +1,7 @@
 // Web UI: a single-page admin app (./public) and its JSON API (./api).
 //
-// Mounted at config.webui.path (default /admin) on every hostname, or only on
-// config.webui.hostnames when that list is set.
+// Mounted at config.webui.path (default /admin) on HTTPS-capable service names by default.
+// An explicit hostnames list replaces that default for dedicated admin hosts.
 //
 //   GET  <prefix>/                 the app (index.html)
 //   GET  <prefix>/static/...       JS/CSS (./public)
@@ -14,6 +14,7 @@
 const fs = require('fs');
 const path = require('path');
 const express = require('express');
+const { PLATFORMS } = require('../lib/platforms');
 const { AdminAuth } = require('./auth');
 const { createApiRouter, apiErrorHandler, HttpError, requireString } = require('./http');
 
@@ -49,6 +50,18 @@ function listPages() {
 	return fs.readdirSync(dir).filter(file => file.endsWith('.js')).sort();
 }
 
+function servesAdminHost(app, hostname) {
+	const host = String(hostname || '').toLowerCase().replace(/\.$/, '');
+	const allowed = app.config.webui.hostnames || [];
+	if (allowed.length) return allowed.some(name => name.toLowerCase().replace(/\.$/, '') === host);
+	const domains = app.services.domains;
+	const match = domains.match(host);
+	if (!match || domains.getSchemes()[match.kind] !== 'https') return false;
+	// Console routing also accepts arbitrary suffixes. Admin access uses registered
+	// service names and the platform's actual original hostnames.
+	return match.configured || PLATFORMS[match.platform].officialHosts[match.kind] === host;
+}
+
 function createWebUi(app) {
 	const router = express.Router();
 	const auth = new AdminAuth(app);
@@ -56,10 +69,8 @@ function createWebUi(app) {
 
 	auth.ensureInitialAdmin();
 
-	const allowedHosts = (app.config.webui.hostnames || []).map(host => host.toLowerCase());
-
 	router.use((request, response, next) => {
-		if (allowedHosts.length && !allowedHosts.includes(String(request.hostname).toLowerCase())) {
+		if (!servesAdminHost(app, request.hostname)) {
 			return response.sendStatus(404);
 		}
 
@@ -180,5 +191,6 @@ function createWebUi(app) {
 }
 
 module.exports = {
+	servesAdminHost,
 	createWebUi
 };

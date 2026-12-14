@@ -1050,7 +1050,7 @@ test('admin API: bulk add from the title database', async t => {
 
 	const search = await admin.get('pushmore/titles', { query: { q: 'rayman' } });
 	assert.equal(search.status, 200);
-	assert.equal(search.data.source, 'titles');
+	assert.equal(search.data.source, 'titleDb');
 	assert.deepEqual(search.data.items.map(item => item.title_id), ['0005000010139500', '0005000E10139500']);
 	assert.equal((await admin.get('pushmore/titles')).data.total, 3); // Wii U only
 	assert.equal((await admin.get('pushmore/titles', { query: { category: 'bogus' } })).status, 400);
@@ -1125,6 +1125,10 @@ test('admin API: consoles, revision record, countries, defaults, settings, log a
 	await get(app, '/pushmo/c/1/9999');
 
 	// Trace: Pushmore and ECS requests in time order, with the spec section 6 diagnosis
+	// Fast consoles can finish multiple requests within the same millisecond.
+	const sameTime = Date.now();
+	app.app.db.run('UPDATE pushmore_log SET created_at = ?', [sameTime]);
+	app.app.db.run('UPDATE soap_log SET created_at = ?', [sameTime]);
 	const trace = await admin.get(`pushmore/consoles/${entry.id}/trace`);
 	assert.equal(trace.status, 200);
 	const kinds = trace.data.events.map(event => `${event.source}:${event.kind}`);

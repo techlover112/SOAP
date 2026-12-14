@@ -3043,41 +3043,48 @@ function create(app) {
 
 			const pushmore = db.all(`SELECT * FROM pushmore_log WHERE token = :token OR (route = 'country' AND ip IN (${ipList}))
 				ORDER BY id DESC LIMIT :limit`, { token: fresh.token, limit: size, ...ipParams });
-			const ecs = db.all(`SELECT id, created_at, action, device_id, account_id, error_code, error_message, http_status, ip, request_xml
+			const ecs = db.all(`SELECT id, created_at, trace_sequence, action, device_id, account_id, error_code, error_message, http_status, ip, request_xml
 				FROM soap_log WHERE service = 'ecs' AND (device_id = :device OR ip IN (${ipList}))
 				ORDER BY id DESC LIMIT :limit`, { device: device ? device.device_id : null, limit: size, ...ipParams });
 
-			const events = [
-				...pushmore.map(row => ({
-					at: row.created_at,
-					source: 'pushmore',
-					kind: row.route,
-					status: row.http_status,
-					ok: row.http_status < 400,
-					list_id: row.list_id,
-					revision: row.revision,
-					bytes: row.bytes,
-					ip: row.ip,
-					note: row.note,
-					path: row.path
-				})),
-				...ecs.map(row => {
-					const level = /ServiceLevel>\s*([A-Za-z]+)\s*</.exec(row.request_xml || '');
-
+			// Before shared sequence numbers existed, only the order within each log was recorded.
+			// For tied historical timestamps, keep Pushmore first and use each log's own row IDs.
+			const rows = [...pushmore, ...ecs].sort((a, b) => a.created_at - b.created_at
+				|| (a.trace_sequence || 0) - (b.trace_sequence || 0)
+				|| Number(!!b.route) - Number(!!a.route)
+				|| a.id - b.id).slice(-size);
+			const events = rows.map(row => {
+				if (row.route) {
 					return {
 						at: row.created_at,
-						source: 'ecs',
-						kind: row.action || 'unknown',
-						service_level: level ? level[1].toUpperCase() : null,
+						source: 'pushmore',
+						kind: row.route,
 						status: row.http_status,
-						error_code: row.error_code,
-						ok: row.http_status < 400 && !row.error_code,
+						ok: row.http_status < 400,
+						list_id: row.list_id,
+						revision: row.revision,
+						bytes: row.bytes,
 						ip: row.ip,
-						device_id: row.device_id,
-						note: row.error_message
+						note: row.note,
+						path: row.path
 					};
-				})
-			].sort((a, b) => a.at - b.at || (a.source === 'pushmore' ? -1 : 1)).slice(-size);
+				}
+
+				const level = /ServiceLevel>\s*([A-Za-z]+)\s*</.exec(row.request_xml || '');
+
+				return {
+					at: row.created_at,
+					source: 'ecs',
+					kind: row.action || 'unknown',
+					service_level: level ? level[1].toUpperCase() : null,
+					status: row.http_status,
+					error_code: row.error_code,
+					ok: row.http_status < 400 && !row.error_code,
+					ip: row.ip,
+					device_id: row.device_id,
+					note: row.error_message
+				};
+			});
 
 			return { console: consoleJson(fresh), ips, events, diagnosis: service.diagnose(events) };
 		},

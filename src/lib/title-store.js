@@ -64,6 +64,9 @@ class TitleStore {
 		let existing = absolute;
 
 		while (existing !== this.root && !fs.existsSync(existing)) {
+			if (fs.lstatSync(existing, { throwIfNoEntry: false })?.isSymbolicLink()) {
+				throw new PathError('Path contains a dangling symbolic link');
+			}
 			existing = path.dirname(existing);
 		}
 
@@ -119,7 +122,7 @@ class TitleStore {
 			return null;
 		}
 
-		const dir = path.join(categoryDir, entry);
+		const dir = this.resolve(this.relative(path.join(categoryDir, entry)));
 
 		return fs.statSync(dir).isDirectory() ? dir : null;
 	}
@@ -139,7 +142,7 @@ class TitleStore {
 			throw new PathError(`Invalid title ID ${titleId}`);
 		}
 
-		const dir = path.join(this.root, platform, category, id);
+		const dir = this.resolve(path.join(platform, category, id));
 		fs.mkdirSync(dir, { recursive: true });
 
 		return dir;
@@ -159,7 +162,7 @@ class TitleStore {
 			return null;
 		}
 
-		const file = path.join(dir, entry);
+		const file = this.resolve(this.relative(path.join(dir, entry)));
 
 		return fs.statSync(file).isFile() ? file : null;
 	}

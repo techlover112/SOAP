@@ -356,7 +356,7 @@ async function loadPurchases(host, device) {
 			{ key: 'title_id', label: 'Title ID', render: row => mono(row.title_id) },
 			{ key: 'ticket_id', label: 'Ticket ID', render: row => mono(row.ticket_id) },
 			{ key: 'status', label: 'Status', render: row => badge(row.status, row.status === 'active' ? 'ok' : 'muted') },
-			{ key: 'ticket_ref', label: 'Ticket file', render: row => (row.ticket_ref ? badge('in library', 'ok') : badge('missing', 'warn')) },
+			{ key: 'ticket_present', label: 'Ticket file', render: row => (row.ticket_present ? badge('in library', 'ok') : badge('missing', 'warn')) },
 			{ key: 'purchased_at', label: 'Purchased', render: row => fmt.date(row.purchased_at) }
 		], items, {
 			empty: 'This device owns no purchase records.',

@@ -19,8 +19,9 @@ const server = app.express.listen(port, () => {
 function shutdown(signal) {
 	logger.info(`Received ${signal}, shutting down`);
 
-	server.close(() => {
+	server.close(async () => {
 		try {
+			await app.services.downloader.stop();
 			require('./cdn').flushStats(app);
 			app.db.close();
 		} catch (error) {
