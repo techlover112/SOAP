@@ -5,7 +5,7 @@ This file lets another assistant (or person) continue the work without the origi
 - Repository: `techlover112/SOAP` (fork of PretendoNetwork/SOAP)
 - Working branch: **`claude/gifted-meitner-4i6axo`** (everything merged and tested lives here)
 - Run: `npm ci`, then `npm test` (Node 22.13+ / 24; uses the built-in `node:sqlite`) and `npm run lint`
-- State at handoff: 123 tests pass, lint clean, branch pushed.
+- State: 146 tests pass, lint clean, branch pushed.
 
 ---
 
@@ -54,63 +54,62 @@ This file lets another assistant (or person) continue the work without the origi
 | `test/` | `node:test`; `test/helpers.js` (`startTestApp`, `t.soap`, `t.cdn`, `t.admin`, `makeTicket`, `makeTmd`) |
 | `Dockerfile`, `docker-compose.example.yml` | Port 80, volumes `/home/node/app/titles` and `/home/node/app/data`, health check |
 
-## 3. Status per area
+## 3. Status
 
-| Area | State | Where |
-| --- | --- | --- |
-| Foundation (DB, SOAP core, CDN, web UI shell, auth) | Merged | main |
-| Devices, ticket library, purchase-record services | Merged | main |
-| Custom domains (service and routing) | Merged | main; the **Domains page** is not built yet |
-| Upstream helper + Nintendo CAs | Merged, verified live | main |
-| ECS (19 methods), eCards, balances, taxes, ECS page | Merged | main |
-| IAS (14 methods + MoveAccount), devices API and page | Merged | main |
-| Ticket library + Known tickets (purchase records) admin | Merged | main |
-| IDBE server, Nintendo mirror, graphical editor | Merged, verified live | main |
-| Pushmore (routes, lists, revisions, countries, consoles, trials, page) | Merged | main |
-| CAS (13 methods + GetCountryAttributes) and CAS page | Merged | main |
-| One-cent balances, JPY integers | Merged, tested | main |
-| **NUS** (3 methods, update lists, title hash, page) | In progress | WIP branch `claude/gifted-meitner-4i6axo-wip-wf_41b414ca-fb8-3` (migration + service + handler + admin API) |
-| **Titles + Raw CDN** admin (title DB service, file manager, pages) | In progress (API done, pages unreviewed) | WIP branch `claude/gifted-meitner-4i6axo-wip-wf_6e520a2e-388-1` (based on an older main: rebase onto main, then squash) |
-| **CDN downloader** | In progress (service + migration) | WIP branch `claude/gifted-meitner-4i6axo-wip-wf_28cf2bad-219-4` |
-| **Dashboard, request log, response overrides, settings + admin CLI** (`src/cli/admin.js`; `npm run admin` already points at it) | Not started | spec in `docs/handoff/remaining-area-specs.md` (admin-misc) |
-| **Domains page** | Not started | spec in `docs/handoff/remaining-area-specs.md` (domains) |
-| **Reviews** | Not done for any area | see section 5 |
+Every requested area is implemented and merged on `claude/gifted-meitner-4i6axo` (also merged to `master` via PR #1, plus later fixes):
+- **Core:** foundation, devices, the ticket library and known tickets (purchase records), and custom domains with their page.
+- **Services:** ECS (19 methods), IAS (14 + MoveAccount), CAS (13 + GetCountryAttributes), NUS (3) and Pushmore.
+- **Content:** IDBE with its editor and Nintendo mirror, titles and the raw CDN, and the CDN downloader.
+- **Admin:** dashboard, request log, response overrides, settings and the admin CLI.
 
-Stale WIP branches (already merged, can be deleted; this session was not allowed to delete remote branches): `…-wip-wf_ff09f3a8-c4b-1` (Pushmore), `…-wip-wf_7e853caf-441-3` (CAS).
+`npm test` passes (146 tests); lint is clean.
 
-## 4. How to finish
+Verified on 17 Dec 2026 (independent read-only review of every area, plus browser checks of every page). Fixed after that review:
+- The admin UI answers on every hostname again unless `SOAP_WEBUI_HOSTNAMES` is set. It had returned 404 on IP/localhost.
+- Title folders symlinked to another disk are served, listed, scanned and downloadable again. They had returned 400.
+- Domain matching order: exact configured hostname, then Nintendo prefixes, then the most specific wildcard. A broad Wii U wildcard had captured 3DS hosts.
+- Test helpers send real `Host` headers. Node's fetch had silently dropped them, so hostname routing went untested.
+- Combined ticket files (NUSspli / Wii U ticket store: many tickets back to back) import via `POST /tickets/import`, the Ticket library page (files or a whole folder) and the downloader's NUSspli section.
+- Pushmore accepts title IDs in decimal (as in the XML) as well as hex. Tasks previously stored from decimal input are repaired by migration 072.
 
-1. For each in-progress area:
-   - check out its WIP branch
-   - `git rebase claude/gifted-meitner-4i6axo` (the areas add their own files, so conflicts are unlikely)
-   - complete it against `docs/handoff/remaining-area-specs.md`
-   - run `node --test test/<area>.test.js` and `npx eslint <files>`
-   - squash-merge into the working branch and run `npm test`
-2. Build the two areas that were not started (admin-misc, domains) from the same specs.
-3. The downloader spec has an UPDATE paragraph: use `src/lib/upstream.js`. Add `downloader.source`:
-   - `cdn` (default): plain-HTTP `ccs.cdn.*` / `nus.cdn.*`, no certificate
-   - `ccs-https`: `https://ccs.wup.shop.nintendo.net/ccs/download` with the operator's console client certificate
-   For icons, call `app.services.idbe.mirror()`.
-4. Rules for every area:
-   - Every money amount uses the ECS helpers (`app.services.ecs.formatAmount/parseAmount`) on the wire, and `parseMoney`/`moneyInput`/`fmt.money` from `src/webui/public/lib.js` in the UI.
-   - JPY/KRW/TWD never have decimals.
-   - Every console-facing URL comes from `app.services.domains`.
-5. Then do section 5 (reviews), refresh the README (`README.md` already describes most features; add NUS, Pushmore, CAS, downloader and domain pages as they land), take new screenshots (see 5.3), and push.
+Stale remote branches that can be deleted: every `claude/gifted-meitner-4i6axo-wip-*`.
 
-## 5. Review and verification still to do
+## 4. Known minor issues (from the verification, not fixed yet)
 
-1. **Adversarial review per area**, focused on:
-   - protocol fidelity against `docs/handoff/research/*.md`
-   - security: path traversal, SQL injection, XSS (no `innerHTML` with data), CSRF, upload memory limits, secrets in logs
-   - front-end imports that exist in `lib.js`
-   - tests for every fix
+- **NUS:**
+  - Rows stored for "all variants" also reach other variants (New 3DS-only titles to Old 3DS, Wii U titles to vWii); the system-folder import guards against this, manual and CSV adds do not.
+  - `nus.standbyMode` is shown but has no effect (NUS responses have no ServiceStandbyMode).
+  - A large unauthenticated `GetSystemCommonETicket` request can block for seconds.
+  - CSV import silently drops a first line whose title ID has a typo.
+  - Thin tests (element order, Certs and error paths are not asserted).
+- **Downloader:**
+  - `deleteFiles` can remove another active job's `.part` file.
+  - Cancelling during the icon or title-database step ends as "done".
+  - A failed job leaves an empty title folder.
+  - Non-integer `limit`/`offset` answers 500.
+  - Tests do not exercise the Range resume path, restart recovery or `ccs-https`.
+- **Settings:**
+  - Multi-line string settings use a one-line input (PEM text loses its line breaks).
+  - Number settings accept blank, fractional or non-numeric values.
+  - The generic settings endpoint skips per-key validation done elsewhere.
+- **Overrides:**
+  - The XML check accepts undefined entities and unbound prefixes.
+  - The append-mode preview copies the whole database (`VACUUM INTO`).
+- **Request log:** redaction misses `ECardNumber` / `ECardCode`.
+- **Domains:**
+  - Ports over 65535 are accepted.
+  - `PUT /domains/hosts` with an empty body clears every hostname.
+  - "Copy" needs a secure context (HTTPS or localhost).
+- **Titles/CDN:**
+  - The skeleton-folder delete guard checks the typed path, not the real path, so an alias symlink defeats it.
+  - Broken symlinks cannot be deleted from the file manager.
+  - Aborted uploads can leave newly created parent folders behind.
 
-   Suggested batches: ECS + CAS; IAS/devices + NUS; Pushmore + domains (byte-level spec check: 24-byte record, XML attribute order, decimal 64-bit title IDs via BigInt); IDBE + downloader + upstream; tickets/purchases + titles/CDN + admin-misc.
-2. Known follow-ups:
-   - `src/webui/public/pages/devices.js` `loadPurchases()` should use `row.ticket_present` instead of `row.ticket_ref` for the "Ticket file" column.
-   - Many SOAP formats are inferred and marked `// Format inferred:` in the code. Admins can patch any response at runtime with SOAP overrides once the overrides page exists (the table and dispatcher support already exist).
-   - Tagaya (Wii U title version list) is not implemented and was not requested.
-3. Screenshots: seed demo data (synthetic tickets/TMDs only) and capture every page with Playwright at deviceScaleFactor 2. The script used last time seeded devices, tickets, purchases, eCards and SOAP traffic, then logged in as admin and visited each `#/<page>`.
+## 5. Still to do
+
+1. Fix the minor issues above, with a test for each.
+2. Console trials for Pushmore (spec section 6) and real-console checks of the inferred SOAP formats (marked `// Format inferred:` in the code; admins can patch any response with SOAP overrides).
+3. Tagaya (Wii U title version list) is not implemented and was not requested.
 
 ## 6. Verified facts (do not re-research)
 

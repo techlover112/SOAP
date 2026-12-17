@@ -17,13 +17,15 @@ The SOAP server replaces the Wii U and 3DS eShop backend services:
 | **CAS** (CatalogingSOAP) | Catalog data: titles, items, prices, content sets, messages |
 | **CCS / CDN** | Title content (`tmd`, `cetk`, `.app`, `.h3`) for both the eShop and system CDNs |
 | **IDBE** | Title icon and name data |
+| **Pushmore** (Wii U) | Automatic title delivery: a binary revision record and device/country delivery-task lists |
 
 Everything is managed from a **web UI** at `/admin/`. It covers:
 - the title database and the raw CDN files
 - the ticket library and known tickets (purchase records)
 - devices and their accounts
-- ECS (eCards, balances, taxes), the CAS catalog and NUS update lists
-- icons (IDBE) and a downloader for Nintendo's CDN
+- ECS (eCards, balances down to one cent, taxes), the CAS catalog and NUS update lists
+- Pushmore delivery lists (list ID, revision, countries, consoles)
+- icons (IDBE, with a graphical editor) and a downloader for Nintendo's CDN
 - custom domains, a SOAP request log with response overrides, and settings
 
 All data lives in a SQLite database (Node's built-in `node:sqlite`, no native modules).
@@ -96,6 +98,7 @@ The folder is chosen from the title ID: `title` (`00050000`/`00040000`), `patch`
 Consoles ask ECS for tickets by **ticket ID** (sent as "TIVs": `<ticketId>.<version>`). These IDs are unique per purchase, so the server keeps **purchase records** ("known tickets"). Each record ties a ticket ID to a title, an owning device and the ticket file that is served for it.
 
 - Upload tickets on the **Ticket library** page: personal tickets dumped from your own consoles, and `cetk` common tickets. Files in `titles/` are imported at startup.
+- **Combined ticket files** work too: a file holding many tickets back to back, such as the Wii U ticket store (`/vol/slc/sys/rights/ticket/apps/<xxxx>/<xxxxxxxx>.tik`) that NUSspli reads and writes. Every ticket inside is imported (Wii U or 3DS detected per ticket). **Import a folder…** takes a whole dumped ticket store or NUSspli package folder at once.
 - A personal ticket creates a purchase record automatically. That record goes to the device whose console ID matches the ticket's, now or as soon as that console registers.
 - The **Known tickets** page lists, edits, revokes, assigns, imports and exports purchase records. It also shows the ticket IDs consoles asked for that the server doesn't know.
 - Each console's TIV list (`GetAccountStatus`, `AccountListETicketIds`) comes from its records. That stops the 3DS from hiding installed titles, which used to happen when the server sent an empty list.
@@ -109,7 +112,31 @@ The **CDN downloader** page mirrors titles from Nintendo's CDN into `titles/`, r
 - the `cetk` when the CDN publishes one (system titles and some free titles)
 - optionally, the title's icon data
 
+By default it uses the plain-HTTP CDN hosts (`ccs.cdn.*`, `nus.cdn.*`), like NUSspli and WiiUDownloader. It can instead use Nintendo's HTTPS content host (`ccs.wup.shop.nintendo.net`), which requires a console client certificate: put the PEM file (certificate and private key) in the data folder and set `upstream.clientCertFile` to its name. Never commit that file. Nintendo's own root CAs are built in for these hosts, and TLS verification is always on.
+
 It does not use title keys and does not create tickets. Titles that need a purchased ticket can only be installed by a console whose own ticket is in the ticket library.
+
+# Pushmore (Wii U automatic delivery)
+The **Pushmore** page manages delivery-task lists. Each list has a **list ID** and a **revision**. Publishing stores an immutable snapshot at a new revision, and consoles are told about it through a 24-byte revision record:
+
+| Route | Host (firmware default) | Answer |
+| --- | --- | --- |
+| `GET /pushmore/r/<token>` | `http://pushmore.wup.shop.nintendo.net` | 24-byte revision record: device list ID/revision, country list ID/revision |
+| `GET /pushmo/d/<token>/<revision>` | `https://pushmo.wup.shop.nintendo.net` | the console's device list at that revision |
+| `GET /pushmo/c/<listId>/<revision>` | `https://pushmo.wup.shop.nintendo.net` | a country list at that revision |
+
+Country lists are assigned to countries (or whole regions), device lists to console tokens. Title IDs can be entered in hex (`000500021012BD01`) or in the decimal form the XML uses (`1407383743151361`); they are shown in hex. Retail acceptance beyond the transport has not been verified; see `docs/handoff/pushmore-spec.md`.
+
+# Reverse proxies
+If you put a reverse proxy (nginx, Caddy, Traefik, Cloudflare...) in front of the server, do **not** redirect plain HTTP to HTTPS for the hosts consoles use over HTTP:
+- `pushmore.*` (the revision record)
+- `ccs.cdn.*` and `nus.cdn.*` (content)
+- any service whose scheme is set to `http` on the **Domains** page
+
+Consoles do not follow such redirects, so delivery and downloads stop working. Set `SOAP_TRUST_PROXY` so the request log shows real client addresses.
+
+# Money
+Balances, prices and eCards are stored in the smallest currency unit, so a balance can be as small as one cent. Consoles receive decimal amounts by default (`0.01`, `25.00`); currencies without decimals (JPY, KRW, TWD) are always whole numbers. The integer style used by earlier replacement servers is available with the `ecs.amountFormat` setting.
 
 # Web UI security
 The web UI requires a login. It sets session cookies (`HttpOnly`, `SameSite=Strict`), requires a CSRF token on every change, rate-limits failed logins, and sends a strict Content Security Policy. Expose it to the internet only over HTTPS (behind a reverse proxy), or restrict it with `SOAP_WEBUI_HOSTNAMES`.
