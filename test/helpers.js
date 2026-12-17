@@ -13,6 +13,7 @@
 
 const fs = require('fs');
 const os = require('os');
+const http = require('http');
 const path = require('path');
 const { XMLParser } = require('fast-xml-parser');
 const { createApp } = require('../src/app');
@@ -186,8 +187,7 @@ async function startTestApp(options = {}) {
 		overrides: {
 			paths: { titles: titlesDir, data: dataDir },
 			admin: { username: 'admin', password: adminPassword },
-			...(options.config || {}),
-			webui: { hostnames: ['127.0.0.1'], ...options.config?.webui }
+			...(options.config || {})
 		}
 	});
 
@@ -197,10 +197,32 @@ async function startTestApp(options = {}) {
 	});
 	const base = `http://127.0.0.1:${server.address().port}`;
 
+	/**
+	 * HTTP request with an explicit Host header. (Node's fetch silently replaces Host,
+	 * so host-based routing must be tested with the http module.)
+	 * Resolves { status, headers: { get(name) }, body: Buffer }.
+	 */
+	function request(method, requestPath, { headers = {}, body } = {}) {
+		return new Promise((resolve, reject) => {
+			const req = http.request({ host: '127.0.0.1', port: server.address().port, method, path: requestPath, headers }, res => {
+				const chunks = [];
+				res.on('data', chunk => chunks.push(chunk));
+				res.on('end', () => resolve({
+					status: res.statusCode,
+					headers: { get: name => res.headers[String(name).toLowerCase()] ?? null, raw: res.headers },
+					body: Buffer.concat(chunks)
+				}));
+				res.on('error', reject);
+			});
+
+			req.on('error', reject);
+			req.end(body);
+		});
+	}
+
 	async function soap(service, action, fields = {}, { platform = 'wup', host, userAgent, headers = {} } = {}) {
 		const xml = buildSoapRequest(service, action, fields, { platform });
-		const response = await fetch(base + SERVICE_PATHS[service], {
-			method: 'POST',
+		const response = await request('POST', SERVICE_PATHS[service], {
 			headers: {
 				'Content-Type': 'text/xml; charset=utf-8',
 				SOAPAction: `urn:${service}.wsapi.broadon.com/${action}`,
@@ -210,7 +232,7 @@ async function startTestApp(options = {}) {
 			},
 			body: xml
 		});
-		const text = await response.text();
+		const text = response.body.toString('utf8');
 
 		return {
 			status: response.status,
@@ -221,15 +243,9 @@ async function startTestApp(options = {}) {
 	}
 
 	async function cdn(platform, titleId, file, { host } = {}) {
-		const response = await fetch(`${base}/ccs/download/${titleId}/${file}`, {
+		return request('GET', `/ccs/download/${titleId}/${file}`, {
 			headers: { Host: host || HOSTS[platform].ccs }
 		});
-
-		return {
-			status: response.status,
-			body: Buffer.from(await response.arrayBuffer()),
-			headers: response.headers
-		};
 	}
 
 	async function admin({ username = 'admin', password = adminPassword } = {}) {
@@ -305,7 +321,7 @@ async function startTestApp(options = {}) {
 		fs.rmSync(dataDir, { recursive: true, force: true });
 	}
 
-	return { app, base, server, titlesDir, dataDir, config, soap, cdn, admin, close, fetch: (p, init) => fetch(base + p, init) };
+	return { app, base, server, titlesDir, dataDir, config, soap, cdn, admin, close, request, fetch: (p, init) => fetch(base + p, init) };
 }
 
 module.exports = {

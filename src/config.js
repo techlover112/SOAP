@@ -27,9 +27,9 @@ const DEFAULTS = {
 	},
 	webui: {
 		enabled: true,
-		// URL prefix for the admin UI
+		// URL prefix the admin UI is served under
 		path: '/admin',
-		// Optional list of hostnames the admin UI answers on. Empty = configured or original HTTPS-capable service names.
+		// Optional list of hostnames the admin UI answers on. Empty = any hostname.
 		hostnames: [],
 		// How long an admin login stays valid
 		sessionHours: 12,

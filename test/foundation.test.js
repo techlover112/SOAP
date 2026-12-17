@@ -143,3 +143,23 @@ test('pushmore host kinds exist on Wii U only', async t => {
 	assert.equal(domains.suggestForBaseDomain('example.com').wup.pushmo[0], 'pushmo.wup.shop.example.com');
 	assert.equal(domains.suggestForBaseDomain('example.com').ctr.pushmo, undefined);
 });
+
+test('admin UI: any hostname by default, only listed hostnames when configured', async t => {
+	const open = await startTestApp();
+	t.after(() => open.close());
+
+	for (const host of ['127.0.0.1', 'localhost', '192.168.1.10', 'soap.example.com']) {
+		assert.equal((await open.request('GET', '/admin/', { headers: { Host: host } })).status, 200, `default config serves the UI on ${host}`);
+	}
+
+	assert.equal((await open.request('GET', '/', { headers: { Host: '192.168.1.10' } })).status, 302, 'root redirects to the UI');
+
+	const restricted = await startTestApp({ config: { webui: { hostnames: ['admin.example.com'] } } });
+	t.after(() => restricted.close());
+
+	assert.equal((await restricted.request('GET', '/admin/', { headers: { Host: 'ADMIN.example.com' } })).status, 200);
+	assert.equal((await restricted.request('GET', '/admin/', { headers: { Host: '127.0.0.1' } })).status, 404);
+	assert.equal((await restricted.request('GET', '/admin/api/auth/me', { headers: { Host: 'ecs.wup.shop.nintendo.net' } })).status, 404);
+	// Console services are unaffected by the restriction
+	assert.equal((await restricted.request('GET', '/ccs/download/0005000010101A00/tmd', { headers: { Host: 'ccs.wup.shop.nintendo.net' } })).status, 404);
+});

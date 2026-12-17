@@ -1,7 +1,7 @@
 // Web UI: a single-page admin app (./public) and its JSON API (./api).
 //
-// Mounted at config.webui.path (default /admin) on HTTPS-capable service names by default.
-// An explicit hostnames list replaces that default for dedicated admin hosts.
+// Mounted at config.webui.path (default /admin) on every hostname, or only on
+// config.webui.hostnames when that list is set.
 //
 //   GET  <prefix>/                 the app (index.html)
 //   GET  <prefix>/static/...       JS/CSS (./public)
@@ -14,7 +14,6 @@
 const fs = require('fs');
 const path = require('path');
 const express = require('express');
-const { PLATFORMS } = require('../lib/platforms');
 const { AdminAuth } = require('./auth');
 const { createApiRouter, apiErrorHandler, HttpError, requireString } = require('./http');
 
@@ -50,16 +49,17 @@ function listPages() {
 	return fs.readdirSync(dir).filter(file => file.endsWith('.js')).sort();
 }
 
+/**
+ * Whether the admin UI answers on a hostname. With webui.hostnames empty (the
+ * default) it answers on every hostname, so it is reachable by IP, localhost or
+ * any name pointed at the server (as README and docker-compose describe). A
+ * non-empty list (SOAP_WEBUI_HOSTNAMES) restricts it to exactly those names.
+ */
 function servesAdminHost(app, hostname) {
-	const host = String(hostname || '').toLowerCase().replace(/\.$/, '');
-	const allowed = app.config.webui.hostnames || [];
-	if (allowed.length) return allowed.some(name => name.toLowerCase().replace(/\.$/, '') === host);
-	const domains = app.services.domains;
-	const match = domains.match(host);
-	if (!match || domains.getSchemes()[match.kind] !== 'https') return false;
-	// Console routing also accepts arbitrary suffixes. Admin access uses registered
-	// service names and the platform's actual original hostnames.
-	return match.configured || PLATFORMS[match.platform].officialHosts[match.kind] === host;
+	const normalize = name => String(name || '').toLowerCase().replace(/\.$/, '');
+	const allowed = (app.config.webui.hostnames || []).map(normalize).filter(Boolean);
+
+	return !allowed.length || allowed.includes(normalize(hostname));
 }
 
 function createWebUi(app) {
