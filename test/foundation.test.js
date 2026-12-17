@@ -163,3 +163,29 @@ test('admin UI: any hostname by default, only listed hostnames when configured',
 	// Console services are unaffected by the restriction
 	assert.equal((await restricted.request('GET', '/ccs/download/0005000010101A00/tmd', { headers: { Host: 'ccs.wup.shop.nintendo.net' } })).status, 404);
 });
+
+test('domains: Nintendo prefixes and more specific wildcards beat broad wildcards', async t => {
+	const app = await startTestApp();
+	t.after(() => app.close());
+	const { domains } = app.app.services;
+
+	// The example from the setting description: a broad Wii U wildcard
+	domains.setHosts({ wup: { ecs: ['*.example.com'] }, ctr: { ecs: ['*.3ds.example.com'] } });
+
+	assert.deepEqual(domains.match('ecs.c.shop.example.com'), { platform: 'ctr', kind: 'ecs', configured: false });
+	assert.deepEqual(domains.match('ccs.cdn.c.shop.example.com'), { platform: 'ctr', kind: 'ccsCdn', configured: false });
+	assert.deepEqual(domains.match('shop.3ds.example.com'), { platform: 'ctr', kind: 'ecs', configured: true });
+	assert.deepEqual(domains.match('anything.example.com'), { platform: 'wup', kind: 'ecs', configured: true });
+	assert.deepEqual(domains.match('ANYTHING.example.com.'), { platform: 'wup', kind: 'ecs', configured: true });
+
+	// Exact names still win over everything
+	domains.setHosts({ wup: { ecs: ['*.example.com'] }, ctr: { ias: ['ecs.wup.shop.example.com'] } });
+	assert.deepEqual(domains.match('ecs.wup.shop.example.com'), { platform: 'ctr', kind: 'ias', configured: true });
+
+	// And on the wire: a 3DS console on ecs.c.shop.example.com gets 3DS service URLs
+	domains.setHosts({ wup: { ecs: ['*.example.com'] } });
+	const response = await app.soap('ecs', 'NotARealAction', {}, { platform: 'ctr', host: 'ecs.c.shop.example.com' });
+	assert.equal(response.status, 200);
+	const row = app.app.db.get('SELECT platform FROM soap_log ORDER BY id DESC LIMIT 1');
+	assert.equal(row.platform, 'ctr');
+});

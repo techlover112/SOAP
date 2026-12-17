@@ -199,40 +199,50 @@ function create(app) {
 		},
 
 		/**
-		 * Which platform/service a hostname belongs to: configured hostnames
-		 * first (exact before wildcard), then Nintendo's prefixes. Returns
-		 * { platform, kind, configured } or null.
+		 * Which platform/service a hostname belongs to. Order:
+		 *   1. an exact configured hostname
+		 *   2. Nintendo's own prefixes (ecs.wup.shop.<anything>, ecs.c.shop.<anything>...),
+		 *      which already name the platform and service unambiguously
+		 *   3. the most specific configured wildcard (longest suffix), so a broad
+		 *      "*.example.com" never captures a name another rule identifies better
+		 * Returns { platform, kind, configured } or null.
 		 */
 		match(hostname) {
 			if (!hostname) {
 				return null;
 			}
 
-			const host = String(hostname).toLowerCase().replace(/:\d+$/, '');
+			const host = String(hostname).toLowerCase().replace(/\.$/, '').replace(/:\d+$/, '');
 			const hosts = service.getHosts();
 			let wildcard = null;
 
 			for (const platform of PLATFORM_IDS) {
 				for (const kind of hostKindsFor(platform)) {
 					for (const pattern of hosts[platform][kind]) {
-						if (!pattern.startsWith('*.') && hostMatches(pattern, host)) {
-							return { platform, kind, configured: true };
+						if (!pattern.startsWith('*.')) {
+							if (hostMatches(pattern, host)) {
+								return { platform, kind, configured: true };
+							}
+
+							continue;
 						}
 
-						if (!wildcard && pattern.startsWith('*.') && hostMatches(pattern, host)) {
-							wildcard = { platform, kind, configured: true };
+						const length = pattern.replace(/:\d+$/, '').length;
+
+						if (hostMatches(pattern, host) && (!wildcard || length > wildcard.length)) {
+							wildcard = { platform, kind, length };
 						}
 					}
 				}
 			}
 
-			if (wildcard) {
-				return wildcard;
-			}
-
 			const prefix = matchHost(host);
 
-			return prefix ? { ...prefix, configured: false } : null;
+			if (prefix) {
+				return { ...prefix, configured: false };
+			}
+
+			return wildcard ? { platform: wildcard.platform, kind: wildcard.kind, configured: true } : null;
 		},
 
 		/** Hostname consoles should use for a service (first configured, else Nintendo's). */
