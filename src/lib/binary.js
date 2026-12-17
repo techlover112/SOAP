@@ -228,7 +228,96 @@ function ticketCertificates(buffer) {
 	return parseCertificates(buffer, parseTicket(buffer).size);
 }
 
+// Issuer of a ticket (certificates are issued by "Root" or "Root-CA........", never "...-XS...")
+const TICKET_ISSUER = /^Root-CA[0-9A-Fa-f]{8}-XS[0-9A-Fa-f]{8}$/;
+
+/**
+ * Split a file holding one or more tickets back to back: a single title.tik,
+ * a cetk (ticket + certificate chain), or a combined ticket file as kept by the
+ * Wii U's own ticket store (/vol/slc/sys/rights/ticket/apps/<xxxx>/<xxxxxxxx>.tik,
+ * which NUSspli reads and rewrites).
+ *
+ * Each ticket's length follows NUSspli (src/ticket.c): the fixed part up to the
+ * end of the content-index header (signature block + 0x164 + 0x14) plus
+ * (total_hdr_size - 0x14) when the content index is larger. Version 0 (Wii)
+ * tickets are 0x2A4 bytes. A certificate chain ends the tickets (its
+ * certificates are returned), and trailing zero padding is ignored.
+ *
+ * Returns { tickets: [{ offset, size, data }], certificates: [...], errors: [{ offset, error }] }.
+ */
+function splitTicketFile(buffer) {
+	const tickets = [];
+	const certificates = [];
+	const errors = [];
+	let offset = 0;
+
+	while (offset < buffer.length) {
+		const rest = buffer.subarray(offset);
+
+		if (rest.every(byte => byte === 0)) {
+			break;
+		}
+
+		let signature;
+
+		try {
+			signature = readSignature(rest);
+		} catch (error) {
+			errors.push({ offset, error: `Unrecognised data (${error.message})` });
+			break;
+		}
+
+		const o = signature.headerSize;
+
+		if (rest.length < o + 0x40) {
+			errors.push({ offset, error: 'Truncated data' });
+			break;
+		}
+
+		if (!TICKET_ISSUER.test(readString(rest, o, 0x40))) {
+			// Not a ticket: a certificate chain (as appended to cetk files) ends the list
+			const chain = parseCertificates(rest);
+
+			if (!chain.length) {
+				errors.push({ offset, error: `Not a ticket (issuer "${readString(rest, o, 0x40)}")` });
+				break;
+			}
+
+			certificates.push(...chain);
+			offset += chain[chain.length - 1].end;
+			continue;
+		}
+
+		if (rest.length < o + 0x164) {
+			errors.push({ offset, error: 'Truncated ticket' });
+			break;
+		}
+
+		let size = o + 0x164;
+
+		if (rest.readUInt8(o + 0x7C) === 1) {
+			if (rest.length < o + 0x164 + 0x14) {
+				errors.push({ offset, error: 'Truncated ticket' });
+				break;
+			}
+
+			size += Math.max(0x14, rest.readUInt32BE(o + 0x164 + 4));
+		}
+
+		if (size > rest.length) {
+			errors.push({ offset, error: `Truncated ticket (needs ${size} bytes, ${rest.length} left)` });
+			break;
+		}
+
+		tickets.push({ offset, size, data: rest.subarray(0, size) });
+		offset += size;
+	}
+
+	return { tickets, certificates, errors };
+}
+
 module.exports = {
+	splitTicketFile,
 	SIGNATURE_TYPES,
 	parseCertificates,
 	ticketCertificates,

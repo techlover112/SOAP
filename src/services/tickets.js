@@ -7,7 +7,7 @@
 const fs = require('fs');
 const crypto = require('crypto');
 const settingsModule = require('../database/settings');
-const { parseTicket, extractTicket, parseCertificates, ticketCertificates } = require('../lib/binary');
+const { parseTicket, extractTicket, parseCertificates, ticketCertificates, splitTicketFile } = require('../lib/binary');
 const { platformForTitleId, normalizeTitleId, isPlatform } = require('../lib/platforms');
 const defaultCerts = require('../lib/certs');
 
@@ -117,6 +117,54 @@ function create(app) {
 			}).lastInsertRowid;
 
 			return { ticket: service.get(id), created: true, certificates };
+		},
+
+		/**
+		 * Import every ticket in a file: a single ticket, a cetk, or a combined ticket file
+		 * (several tickets back to back, as in the Wii U ticket store that NUSspli uses).
+		 * Each ticket is stored exactly as found and gets its purchase record like a single
+		 * upload (purchases.onTicketImported). Wii (format 0) tickets are skipped.
+		 * Returns { results: [{ offset, ticket, created, purchase, purchaseCreated, error }],
+		 *           certificates: [{ issuer, name }], errors: [{ offset, error }] }.
+		 */
+		importTicketFile(buffer, { platform, source = 'upload', notes } = {}) {
+			if (!Buffer.isBuffer(buffer)) {
+				buffer = Buffer.from(buffer);
+			}
+
+			const split = splitTicketFile(buffer);
+			const results = [];
+
+			for (const piece of split.tickets) {
+				try {
+					const info = parseTicket(piece.data);
+
+					if (info.formatVersion !== 1) {
+						throw new Error(`Not a Wii U / 3DS ticket (format version ${info.formatVersion})`);
+					}
+
+					const detected = platformForTitleId(info.titleId);
+
+					if (platform && detected && platform !== detected) {
+						throw new Error(`Ticket for title ${info.titleId} is not a ${platform === 'wup' ? 'Wii U' : '3DS'} ticket`);
+					}
+
+					const purchases = app.services.purchases;
+					const hadPurchase = Boolean(purchases && purchases.findByTicketId(info.ticketId));
+					const { ticket, created } = service.importTicket(piece.data, { platform: platform || undefined, source, notes });
+					const purchase = purchases ? purchases.onTicketImported(ticket) : null;
+
+					results.push({ offset: piece.offset, ticket, created, purchase, purchaseCreated: Boolean(purchase && !hadPurchase), error: null });
+				} catch (error) {
+					results.push({ offset: piece.offset, ticket: null, created: false, purchase: null, purchaseCreated: false, error: error.message });
+				}
+			}
+
+			return {
+				results,
+				certificates: split.certificates.map(cert => ({ issuer: cert.issuer, name: cert.name })),
+				errors: split.errors
+			};
 		},
 
 		delete(id) {

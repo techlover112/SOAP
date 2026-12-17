@@ -25,6 +25,8 @@ const { ticketIdHex, ticketIdSearchValues, deviceSummary } = require('./purchase
 
 // Tickets are about 0x350 bytes, cetk files a few KiB
 const MAX_TICKET_SIZE = 1024 * 1024;
+// Combined ticket files (a console's ticket store) hold many tickets of under 1 KiB each
+const MAX_TICKET_FILE_SIZE = 32 * 1024 * 1024;
 
 // Linked purchase: purchases.ticket_id is unique, so this join adds at most one row
 const SELECT_COLUMNS = `t.id, t.platform, t.ticket_id, t.title_id, t.title_version, t.console_id, t.account_id, t.kind,
@@ -381,6 +383,48 @@ module.exports = function register(router, app) {
 			purchase_created: Boolean(purchase && !hadPurchase),
 			certificates: certificates.map(cert => ({ issuer: cert.issuer, name: cert.name })),
 			certificates_match: certificatesMatch
+		});
+	});
+
+	// Several tickets in one file: NUSspli / Wii U ticket-store files (tickets back to back),
+	// cetk files, or a single ticket. Each ticket gets the same treatment as POST /tickets.
+	router.post('/tickets/import', async (request, response) => {
+		const { tickets } = app.services;
+		const platform = platformParam(request.query.platform);
+		const notes = optionalString(request.query, 'notes', { max: 2000 });
+		const buffer = await readUpload(request, MAX_TICKET_FILE_SIZE);
+
+		if (!buffer.length) {
+			throw badRequest('The file is empty');
+		}
+
+		const outcome = tickets.importTicketFile(buffer, { platform: platform || undefined, source: 'upload', notes });
+
+		if (!outcome.results.length) {
+			const reason = outcome.errors.length ? outcome.errors[0].error : 'no tickets found';
+			throw badRequest(`Not a ticket file: ${reason}`);
+		}
+
+		const imported = outcome.results.filter(result => result.created).length;
+
+		if (imported) {
+			app.logger.info(`[TICKETS] ${request.admin ? request.admin.username : 'admin'} imported ${imported} ticket(s) from one file`);
+		}
+
+		response.json({
+			imported,
+			duplicates: outcome.results.filter(result => result.ticket && !result.created).length,
+			failed: outcome.results.filter(result => result.error).length,
+			results: outcome.results.map(result => ({
+				offset: result.offset,
+				created: result.created,
+				error: result.error,
+				ticket: result.ticket ? selectOne(result.ticket.id) : null,
+				purchase: purchaseSummary(result.purchase),
+				purchase_created: result.purchaseCreated
+			})),
+			certificates: outcome.certificates,
+			errors: outcome.errors
 		});
 	});
 

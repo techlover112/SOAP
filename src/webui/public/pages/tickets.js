@@ -10,6 +10,10 @@ import { editPurchase } from './purchases.js';
 
 const PAGE_SIZE = 50;
 const MAX_FILE_SIZE = 1024 * 1024;
+// Combined ticket files (a console's ticket store, as NUSspli uses) can hold many tickets
+const MAX_BUNDLE_SIZE = 32 * 1024 * 1024;
+// Files worth sending when a whole folder is chosen
+const TICKET_FILE_NAME = /(\.tik|^cetk|\.cetk)$/i;
 const PLATFORM_NAMES = { wup: 'Wii U', ctr: '3DS' };
 const SORT_OPTIONS = [
 	{ value: '', label: 'Newest first' },
@@ -37,9 +41,9 @@ function small(text) {
 }
 
 /** Open the browser's file chooser. Resolves with the chosen files (never resolves on cancel). */
-function pickFiles({ multiple = false, accept } = {}) {
+function pickFiles({ multiple = false, accept, directory = false } = {}) {
 	return new Promise(resolve => {
-		const input = h('input', { type: 'file', multiple, accept, hidden: true });
+		const input = h('input', { type: 'file', multiple, accept, hidden: true, webkitdirectory: directory });
 
 		input.addEventListener('change', () => {
 			const files = [...input.files];
@@ -161,7 +165,7 @@ export default {
 
 			mount(resultsHost,
 				h('div', { class: 'toolbar' },
-					h('strong', `${done} of ${state.results.length} file(s) processed`),
+					h('strong', `${done} of ${state.results.length} result(s)`),
 					done === state.results.length ? button('Clear results', () => {
 						state.results = [];
 						renderResults();
@@ -218,10 +222,12 @@ export default {
 			renderResults();
 
 			let imported = 0;
+			let failed = 0;
 
 			for (const result of batch) {
-				if (result.file.size > MAX_FILE_SIZE) {
-					Object.assign(result, { status: 'error', message: 'Larger than 1 MiB: not a ticket file' });
+				if (result.file.size > MAX_BUNDLE_SIZE) {
+					Object.assign(result, { status: 'error', message: 'Larger than 32 MiB: not a ticket file' });
+					failed++;
 					renderResults();
 					continue;
 				}
@@ -230,33 +236,55 @@ export default {
 				renderResults();
 
 				try {
-					const response = await upload('tickets', result.file, {
+					// One file may hold several tickets (cetk, or a combined ticket-store file as NUSspli uses)
+					const response = await upload('tickets/import', result.file, {
 						method: 'POST',
 						query: { platform: state.uploadPlatform || undefined }
 					});
+					const count = response.results.length;
+					const rows = response.results.map((entry, index) => ({
+						file: result.file,
+						status: entry.error ? 'error' : entry.created ? 'imported' : 'duplicate',
+						message: [
+							count > 1 ? `Ticket ${index + 1} of ${count} (offset 0x${entry.offset.toString(16).toUpperCase()})` : null,
+							entry.error
+						].filter(Boolean).join(': ') || null,
+						ticket: entry.ticket,
+						purchase: entry.purchase,
+						purchaseCreated: entry.purchase_created,
+						certificates: index === count - 1 ? response.certificates : [],
+						certificatesMatch: null
+					}));
 
-					Object.assign(result, {
-						status: response.created ? 'imported' : 'duplicate',
-						ticket: response.ticket,
-						purchase: response.purchase,
-						purchaseCreated: response.purchase_created,
-						certificates: response.certificates,
-						certificatesMatch: response.certificates_match
-					});
-
-					if (response.created) {
-						imported++;
+					for (const error of response.errors) {
+						rows.push({ file: result.file, status: 'error', message: `At offset 0x${error.offset.toString(16).toUpperCase()}: ${error.error}` });
 					}
+
+					imported += response.imported;
+					failed += rows.filter(row => row.status === 'error').length;
+					state.results.splice(state.results.indexOf(result), 1, ...rows);
 				} catch (error) {
 					Object.assign(result, { status: 'error', message: error.message });
+					failed++;
 				}
 
 				renderResults();
 			}
 
-			const failed = batch.filter(result => result.status === 'error').length;
-			toast(`${imported} ticket(s) imported${failed ? `, ${failed} failed` : ''}`, failed ? 'error' : 'ok');
+			toast(`${imported} ticket(s) imported${failed ? `, ${failed} problem(s)` : ''}`, failed ? 'error' : 'ok');
 			await Promise.all([loadStats(), loadTickets()]);
+		}
+
+		/** Import every ticket file in a chosen folder (e.g. a dumped Wii U ticket store or NUSspli packages). */
+		async function uploadFolder() {
+			const files = (await pickFiles({ multiple: true, directory: true })).filter(file => TICKET_FILE_NAME.test(file.name));
+
+			if (!files.length) {
+				toast('No .tik or cetk files in that folder', 'error');
+				return;
+			}
+
+			await uploadFiles(files);
 		}
 
 		function uploadSection() {
@@ -274,7 +302,7 @@ export default {
 				}
 			},
 			h('strong', 'Drop ticket files here'),
-			h('div', 'title.tik, cetk, or any .tik file (several at once). Click to choose files.'));
+			h('div', 'title.tik, cetk, or combined ticket files that hold many tickets (the Wii U ticket store NUSspli uses). Several at once. Click to choose files.'));
 
 			dropzone.addEventListener('dragover', event => {
 				event.preventDefault();
@@ -596,6 +624,7 @@ export default {
 		mount(root,
 			pageHeader('Ticket library',
 				button('Import from titles folder', scanFolder, '', { title: 'Add every title.tik and cetk found in the titles folder' }),
+				button('Import a folder…', () => uploadFolder(), '', { title: 'Every .tik / cetk file in a folder, e.g. a dumped ticket store (sys/rights/ticket/apps) or NUSspli packages' }),
 				button('Upload tickets…', () => pickFiles({ multiple: true }).then(uploadFiles), 'primary')),
 			h('div', { class: 'notice' },
 				'The server only sends ticket files you supply, byte for byte: personal tickets dumped from your own consoles and common tickets (cetk) from Nintendo\'s CDN. '

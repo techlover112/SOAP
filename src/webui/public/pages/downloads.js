@@ -10,7 +10,7 @@ function ticketImport(titleInput) {
 	const select = input => {
 		files = [...input.files].filter(file => /\.tik$|^(?:cetk|.+\.cetk)$/i.test(file.name));
 		(input === folder ? loose : folder).value = '';
-		progress.textContent = files.length + ' ticket files selected';
+		progress.textContent = files.length + ' ticket file(s) selected';
 		mount(result);
 	};
 	folder.onchange = () => select(folder);
@@ -22,13 +22,23 @@ function ticketImport(titleInput) {
 		const ids = new Set();
 		try {
 			for (const file of files) {
-				progress.textContent = 'Importing ' + (rows.length + 1) + ' of ' + files.length;
+				progress.textContent = 'Importing file ' + (files.indexOf(file) + 1) + ' of ' + files.length;
 				const name = file.webkitRelativePath || file.name;
 				try {
-					if (file.size > 1024 * 1024) throw new Error('Ticket exceeds the 1 MiB upload limit');
-					const data = await upload('tickets', file, { method: 'POST', query: { platform: 'wup' } });
-					ids.add(data.ticket.title_id);
-					rows.push({ name, title: data.ticket.title_id, status: data.created ? 'Imported' : 'Already in library' });
+					if (file.size > 32 * 1024 * 1024) throw new Error('File exceeds the 32 MiB upload limit');
+					// A file may hold many tickets back to back (NUSspli / Wii U ticket-store files, cetk);
+					// the platform is detected from each ticket's title ID
+					const data = await upload('tickets/import', file, { method: 'POST' });
+					for (const entry of data.results) {
+						const where = data.results.length > 1 ? ' @0x' + entry.offset.toString(16).toUpperCase() : '';
+						if (entry.ticket) {
+							ids.add(entry.ticket.title_id);
+							rows.push({ name: name + where, title: entry.ticket.title_id, status: entry.created ? 'Imported' : 'Already in library' });
+						} else {
+							rows.push({ name: name + where, status: entry.error });
+						}
+					}
+					for (const problem of data.errors) rows.push({ name: name + ' @0x' + problem.offset.toString(16).toUpperCase(), status: problem.error });
 				} catch (error) {
 					rows.push({ name, status: error.message });
 				}
@@ -43,7 +53,7 @@ function ticketImport(titleInput) {
 			start.disabled = folder.disabled = loose.disabled = false;
 		}
 	}));
-	return section('Import NUSspli tickets', h('p', 'Choose an install folder containing title.tik files, or select individual tickets. Package names can vary. Only ticket files are uploaded.'),
+	return section('Import NUSspli tickets', h('p', 'Choose an install folder containing title.tik files, or select ticket files, including combined ticket files that hold many tickets (the Wii U ticket store NUSspli works with). Every ticket inside is imported; Wii U and 3DS are detected from the title ID. Only ticket files are uploaded.'),
 		h('div', { class: 'grid' }, h('label', { class: 'field' }, 'Install folder', folder), h('label', { class: 'field' }, 'Individual tickets', loose)), start, progress, result);
 }
 
