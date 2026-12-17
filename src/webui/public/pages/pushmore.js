@@ -394,7 +394,7 @@ function taskFields(task) {
 
 	return {
 		fields: [
-			{ name: 'title_id', label: 'Title ID (hex)', required: true, mono: true, placeholder: '000500021012BD01', help: task ? `Written in decimal: ${task.title_id_dec}` : 'The XML carries the decimal form; the server converts it.' },
+			{ name: 'title_id', label: 'Title ID', required: true, mono: true, placeholder: '000500021012BD01', help: `Hex (000500021012BD01) or the decimal form used in the XML (1407383743151361); it is stored and shown in hex.${task ? ` Written in the XML as ${task.title_id_dec}.` : ''}` },
 			{ name: 'task_id', label: 'Task ID', mono: true, placeholder: 'automatic', help: 'Unsigned 64-bit. Keep it stable: NIM matches its per-task state by list ID + task ID.' },
 			{ name: 'title_version', label: 'Title version', type: 'number', step: 1, min: -2147483648, max: 2147483647, help: 'Signed 32-bit.' },
 			{ name: 'title_type', label: 'Title type', type: 'number', step: 1, min: 0, max: 255, help: '0-255. Type 1 expects a patch title ID; type 2 has installed-version and add-on checks (static analysis).' },
