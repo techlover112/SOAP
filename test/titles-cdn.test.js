@@ -685,3 +685,40 @@ test('titles and CDN APIs require a login and the CSRF token', async t => {
 	assert.equal((await app.fetch(`${prefix}/cdn/list`, { headers: { Cookie: admin.cookie } })).status, 200);
 	assert.equal((await app.fetch(`${prefix}/titles`, { headers: { Cookie: admin.cookie } })).status, 200);
 });
+
+test('title folders symlinked to another disk are served, listed and scanned', async t => {
+	const app = await startTestApp();
+	const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'soap-outside-'));
+	t.after(async () => {
+		await app.close();
+		fs.rmSync(outside, { recursive: true, force: true });
+	});
+
+	const real = path.join(outside, 'patch-on-other-disk');
+	fs.mkdirSync(real);
+	fs.writeFileSync(path.join(real, 'title.tmd'), makeTmd({ titleId: '0005000E10101A00', version: 32, contents: [{ id: 0, size: 7 }] }));
+	fs.writeFileSync(path.join(real, '00000000.app'), 'content');
+	fs.writeFileSync(path.join(real, 'title.tik'), makeTicket({ ticketId: '4242', titleId: '0005000E10101A00', consoleId: 0x11111111 }));
+	fs.symlinkSync(real, path.join(app.titlesDir, 'wup', 'patch', '0005000E10101A00'));
+
+	// A dangling title folder link is simply "not found"
+	fs.symlinkSync(path.join(outside, 'gone'), path.join(app.titlesDir, 'wup', 'title', '0005000010101A00'));
+
+	let response = await app.cdn('wup', '0005000E10101A00', 'tmd');
+	assert.equal(response.status, 200);
+	response = await app.cdn('wup', '0005000E10101A00', '00000000');
+	assert.equal(response.body.toString(), 'content');
+	assert.equal((await app.cdn('wup', '0005000E10101A00', '00000001')).status, 404);
+	assert.equal((await app.cdn('wup', '0005000010101A00', 'tmd')).status, 404);
+
+	const listed = app.app.titles.listTitleDirs().map(entry => entry.titleId);
+	assert.ok(listed.includes('0005000E10101A00'));
+
+	const scan = app.app.services.tickets.scanTitleDirectory();
+	assert.equal(scan.failed.length, 0, JSON.stringify(scan.failed));
+	assert.ok(app.app.services.tickets.findByTicketId('4242').length === 1);
+
+	// The admin file manager still refuses client paths that lead outside the titles folder
+	const admin = await app.admin();
+	assert.equal((await admin.get('cdn/list', { query: { path: 'wup/patch/0005000E10101A00' } })).status, 400);
+});

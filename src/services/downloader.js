@@ -830,16 +830,17 @@ function create(app) {
 	// ---- Paths --------------------------------------------------------------------------------
 
 	/**
-	 * Absolute path of a file inside a title folder. Only the fixed CDN names are allowed
-	 * and the result goes through app.titles.resolve(), which refuses anything (including
-	 * a symlink) that leads outside the titles folder.
+	 * Absolute path of a file inside a title folder. Only the fixed CDN names are allowed,
+	 * so the name cannot leave the folder. The folder itself comes from
+	 * app.titles.ensureTitleDir() and may be a symlink the operator made (title folders on
+	 * another disk); files are opened with O_NOFOLLOW so a symlinked file is never written through.
 	 */
 	function safePath(dir, name) {
 		if (!SAFE_FILE.test(name)) {
 			throw new DownloadError(`Refusing to write ${name}`);
 		}
 
-		const absolute = titles.resolve(titles.relative(path.join(dir, name)));
+		const absolute = path.join(path.resolve(dir), name);
 
 		if (path.dirname(absolute) !== path.resolve(dir)) {
 			throw new DownloadError(`Refusing to write ${name} outside the title folder`);
@@ -1205,7 +1206,8 @@ function create(app) {
 			return null;
 		}
 
-		const file = titles.resolve(titles.relative(path.join(dir, entry)));
+		// entry comes from readdir (no separators); the folder may be an operator symlink
+		const file = path.join(path.resolve(dir), entry);
 
 		if (path.dirname(file) !== path.resolve(dir)) {
 			throw new DownloadError(`Refusing to use ${entry} outside the title folder`);

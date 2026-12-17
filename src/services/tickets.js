@@ -182,7 +182,14 @@ function create(app) {
 
 			for (const entry of app.titles.listTitleDirs()) {
 				for (const name of ['title.tik', 'cetk']) {
-					const file = app.titles.findTitleFile(entry.platform, entry.titleId, name);
+					let file = null;
+
+					try {
+						file = app.titles.findTitleFile(entry.platform, entry.titleId, name);
+					} catch (error) {
+						result.failed.push({ path: `${entry.directory}/${name}`, error: error.message });
+						continue;
+					}
 
 					if (!file) {
 						continue;

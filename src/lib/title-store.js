@@ -23,6 +23,17 @@ class PathError extends Error {
 	}
 }
 
+/** stat() that follows symlinks and treats dangling links / missing entries as absent. */
+function isKind(target, kind) {
+	try {
+		const stats = fs.statSync(target);
+
+		return kind === 'directory' ? stats.isDirectory() : stats.isFile();
+	} catch {
+		return false;
+	}
+}
+
 class TitleStore {
 	/**
 	 * @param {string} root absolute path of the titles directory
@@ -64,9 +75,18 @@ class TitleStore {
 		let existing = absolute;
 
 		while (existing !== this.root && !fs.existsSync(existing)) {
-			if (fs.lstatSync(existing, { throwIfNoEntry: false })?.isSymbolicLink()) {
+			let link = null;
+
+			try {
+				link = fs.lstatSync(existing, { throwIfNoEntry: false });
+			} catch {
+				// ENOTDIR and friends: a parent is a file, so nothing here can be a link
+			}
+
+			if (link && link.isSymbolicLink()) {
 				throw new PathError('Path contains a dangling symbolic link');
 			}
+
 			existing = path.dirname(existing);
 		}
 
@@ -122,9 +142,12 @@ class TitleStore {
 			return null;
 		}
 
-		const dir = this.resolve(this.relative(path.join(categoryDir, entry)));
+		// The name comes from readdir and is a validated title ID, so no client input is
+		// involved: follow symlinks here (operators link title folders to other disks).
+		// The admin file manager keeps the strict resolve() for client-supplied paths.
+		const dir = path.join(categoryDir, entry);
 
-		return fs.statSync(dir).isDirectory() ? dir : null;
+		return isKind(dir, 'directory') ? dir : null;
 	}
 
 	/** Absolute folder for a title, creating it when missing. */
@@ -142,7 +165,7 @@ class TitleStore {
 			throw new PathError(`Invalid title ID ${titleId}`);
 		}
 
-		const dir = this.resolve(path.join(platform, category, id));
+		const dir = path.join(this.root, platform, category, id);
 		fs.mkdirSync(dir, { recursive: true });
 
 		return dir;
@@ -162,9 +185,9 @@ class TitleStore {
 			return null;
 		}
 
-		const file = this.resolve(this.relative(path.join(dir, entry)));
+		const file = path.join(dir, entry);
 
-		return fs.statSync(file).isFile() ? file : null;
+		return isKind(file, 'file') ? file : null;
 	}
 
 	/**
@@ -309,7 +332,8 @@ class TitleStore {
 				for (const entry of entries) {
 					const titleId = normalizeTitleId(entry.name);
 
-					if (entry.isDirectory() && titleId) {
+					// Symlinked title folders (e.g. on another disk) count when they point at a directory
+					if (titleId && (entry.isDirectory() || (entry.isSymbolicLink() && isKind(path.join(categoryDir, entry.name), 'directory')))) {
 						found.push({
 							platform,
 							category,
