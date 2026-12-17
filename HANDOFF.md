@@ -70,7 +70,6 @@ Verified on 17 Dec 2026 (independent read-only review of every area, plus browse
 - Domain matching order: exact configured hostname, then Nintendo prefixes, then the most specific wildcard. A broad Wii U wildcard had captured 3DS hosts.
 - Test helpers send real `Host` headers. Node's fetch had silently dropped them, so hostname routing went untested.
 - Combined ticket files (NUSspli / Wii U ticket store: many tickets back to back) import via `POST /tickets/import`, the Ticket library page (files or a whole folder) and the downloader's NUSspli section.
-- Pushmore accepts title IDs in decimal (as in the XML) as well as hex. Tasks previously stored from decimal input are repaired by migration 072.
 
 Stale remote branches that can be deleted: every `claude/gifted-meitner-4i6axo-wip-*`.
 

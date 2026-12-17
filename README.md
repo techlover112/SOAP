@@ -125,7 +125,7 @@ The **Pushmore** page manages delivery-task lists. Each list has a **list ID** a
 | `GET /pushmo/d/<token>/<revision>` | `https://pushmo.wup.shop.nintendo.net` | the console's device list at that revision |
 | `GET /pushmo/c/<listId>/<revision>` | `https://pushmo.wup.shop.nintendo.net` | a country list at that revision |
 
-Country lists are assigned to countries (or whole regions), device lists to console tokens. Title IDs can be entered in hex (`000500021012BD01`) or in the decimal form the XML uses (`1407383743151361`); they are shown in hex. Retail acceptance beyond the transport has not been verified; see `docs/handoff/pushmore-spec.md`.
+Country lists are assigned to countries (or whole regions), device lists to console tokens. Retail acceptance beyond the transport has not been verified; see `docs/handoff/pushmore-spec.md`.
 
 # Reverse proxies
 If you put a reverse proxy (nginx, Caddy, Traefik, Cloudflare...) in front of the server, do **not** redirect plain HTTP to HTTPS for the hosts consoles use over HTTP:

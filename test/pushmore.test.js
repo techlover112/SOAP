@@ -1218,35 +1218,3 @@ test('admin API: spec section 6 trials publish both lists at one revision withou
 	assert.equal((await admin.post('pushmore/trials/1', { device_list_ref: country.id, country_list_ref: device.id })).status, 400);
 	assert.equal((await admin.post('pushmore/trials/9', { device_list_ref: device.id, country_list_ref: country.id })).status, 404);
 });
-
-test('title IDs typed in decimal (as in the XML) are stored and shown in hex', async t => {
-	const { parseTitleIdInput } = require('../src/services/pushmore');
-
-	assert.equal(parseTitleIdInput('1407383743151361'), '000500021012BD01', 'decimal Pikmin 3 demo from the spec');
-	assert.equal(parseTitleIdInput('1407375153224704'), '000500001012DC00');
-	assert.equal(parseTitleIdInput('000500021012bd01'), '000500021012BD01', 'hex stays hex');
-	assert.equal(parseTitleIdInput('0005000010101000'), '0005000010101000', 'all-digit hex starting with 000 stays hex');
-	assert.equal(parseTitleIdInput('FFFFFFFFFFFFFFFF'), 'FFFFFFFFFFFFFFFF');
-	assert.throws(() => parseTitleIdInput('12345'), /16 hexadecimal digits/);
-
-	const app = await startTestApp();
-	t.after(() => app.close());
-	const admin = await app.admin();
-	const list = await admin.post('pushmore/lists', { kind: 'device', list_id: 77, name: 'Decimal input' });
-	assert.equal(list.status, 201, JSON.stringify(list.data));
-	const listRef = list.data.list ? list.data.list.id : list.data.id;
-
-	const created = await admin.post(`pushmore/lists/${listRef}/tasks`, { title_id: '1407383743151361' });
-	assert.equal(created.status, 201, JSON.stringify(created.data));
-	assert.equal(created.data.task.title_id, '000500021012BD01');
-	assert.equal(created.data.task.title_id_dec, '1407383743151361');
-
-	const preview = await admin.get(`pushmore/lists/${listRef}/preview`);
-	assert.match(JSON.stringify(preview.data), /titleId=\\"1407383743151361\\"/);
-
-	// Tasks already stored from decimal input are repaired by the migration
-	const { db } = app.app;
-	db.run('UPDATE pushmore_tasks SET title_id = ? WHERE list_ref = ?', ['1407375153224704', listRef]);
-	require('../src/database/migrations/072-pushmore-decimal-title-ids').up(db);
-	assert.equal(db.get('SELECT title_id FROM pushmore_tasks WHERE list_ref = ?', [listRef]).title_id, '000500001012DC00');
-});

@@ -312,29 +312,6 @@ function parseTitleIdHex(value, name = 'title_id') {
 	return id;
 }
 
-/**
- * Title ID typed by an admin -> 16 upper-case hex digits. Accepts the hex form
- * (000500021012BD01) and the decimal form the XML uses (1407383743151361).
- * A 16-digit all-numeric value is ambiguous: hex Wii U / 3DS title IDs always start
- * with 0005 / 0004, while their decimal forms are 16 digits starting with 1, so a
- * numeric value that does not start with 0 and whose decimal value is a Wii U or 3DS
- * title ID is read as decimal. Anything else must be 16 hex digits.
- */
-function parseTitleIdInput(value, name = 'title_id') {
-	const text = typeof value === 'number' || typeof value === 'bigint' ? String(value) : value;
-
-	if (typeof text === 'string' && /^[1-9][0-9]{15,19}$/.test(text.trim())) {
-		const number = BigInt(text.trim());
-		const high = number >> 48n;
-
-		if (number <= 0xFFFFFFFFFFFFFFFFn && (high === 5n || high === 4n)) {
-			return number.toString(16).toUpperCase().padStart(16, '0');
-		}
-	}
-
-	return parseTitleIdHex(text, name);
-}
-
 /** 16-hex title ID -> unsigned 64-bit decimal (the form the XML reader expects; spec section 3). */
 function titleIdToDecimal(hex) {
 	return BigInt(`0x${parseTitleIdHex(hex)}`).toString(10);
@@ -397,8 +374,7 @@ function validateTask(input, base = null) {
 			throw invalid('title_id is required (16 hexadecimal digits)');
 		}
 
-		// Untouched stored values stay as they are; anything the admin typed may be hex or decimal
-		out.title_id = has('title_id') ? parseTitleIdInput(titleId) : parseTitleIdHex(titleId);
+		out.title_id = parseTitleIdHex(titleId);
 	}
 
 	out.title_version = parseS32(isBlank(pick('title_version', 0)) ? 0 : pick('title_version', 0), 'title_version');
@@ -2008,7 +1984,6 @@ function create(app) {
 		validateDummyInfo,
 		titleIdToDecimal,
 		decimalToTitleId,
-		parseTitleIdInput,
 		isSafeToken,
 		isDocumentedToken,
 		pathU32,
@@ -2278,7 +2253,7 @@ function create(app) {
 			const taskType = parseU8(isBlank(options.task_type) ? 0 : options.task_type, 'task_type');
 			const skipExisting = options.skip_existing !== false;
 			const entries = titles.map(entry => (typeof entry === 'string' ? { title_id: entry } : entry || {}));
-			const hexes = entries.map(entry => parseTitleIdInput(entry.title_id));
+			const hexes = entries.map(entry => parseTitleIdHex(entry.title_id));
 			const names = titleNames(hexes);
 			const existing = new Set(taskRows(list.id).map(row => row.title_id));
 			const added = [];
@@ -3274,7 +3249,6 @@ module.exports = {
 	validateTask,
 	validateDummyInfo,
 	titleIdToDecimal,
-	parseTitleIdInput,
 	decimalToTitleId,
 	isSafeToken,
 	isDocumentedToken,
