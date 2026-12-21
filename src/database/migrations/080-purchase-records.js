@@ -14,11 +14,19 @@ module.exports = {
 		// Dropping the old table clears ecs_transactions.purchase_ref (ON DELETE SET NULL): put it back after
 		const references = db.all('SELECT id, purchase_ref FROM ecs_transactions WHERE purchase_ref IS NOT NULL');
 
+		// Without the index and with references left, the drop would scan the transactions once per record
+		db.exec(`
+			CREATE INDEX ecs_transactions_purchase ON ecs_transactions (purchase_ref);
+			UPDATE ecs_transactions SET purchase_ref = NULL;
+		`);
+
 		db.exec(`
 			CREATE TABLE purchases_new (
 				id INTEGER PRIMARY KEY,
 				platform TEXT NOT NULL CHECK (platform IN ('wup', 'ctr')),
 				ticket_id TEXT NOT NULL,
+				-- 1: made from a common ticket with a server-given number instead of the ID in its file
+				numbered INTEGER NOT NULL DEFAULT 0,
 				tiv_version INTEGER NOT NULL DEFAULT 0,
 				title_id TEXT NOT NULL,
 				device_ref INTEGER REFERENCES devices(id) ON DELETE SET NULL,

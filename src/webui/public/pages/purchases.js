@@ -860,9 +860,11 @@ export default {
 				const promise = formDialog({
 					title: `Create a record for ticket ${row.ticket_id}`,
 					submitLabel: 'Create record',
-					intro: row.library_ticket_id
-						? 'A ticket file with this ticket ID is in the library; the record will serve it.'
-						: 'Remember to upload the ticket file in the Ticket library, or the console still cannot download it.',
+					intro: row.library_title_count > 1
+						? `${row.library_title_count} titles in the library have this ticket ID, and the console did not say which one it wants: enter the title ID.`
+						: row.library_ticket_id
+							? 'A ticket file with this ticket ID is in the library; the record will serve it.'
+							: 'Remember to upload the ticket file in the Ticket library, or the console still cannot download it.',
 					values: { title_id: row.library_title_id || '', device: row.device_ref ? row.device_id : '' },
 					fields: [
 						{ name: 'title_id', label: 'Title ID', mono: true, required: !row.library_title_id, placeholder: '0005000010101A00',

@@ -122,7 +122,13 @@ function create(app) {
 				created_at: Date.now()
 			}).lastInsertRowid;
 
-			return { ticket: service.get(id), created: true, certificates };
+			const ticket = service.get(id);
+
+			if (ticket.kind === 'common' && app.services && app.services.purchases) {
+				app.services.purchases.relinkCommonTicket(ticket);
+			}
+
+			return { ticket, created: true, certificates };
 		},
 
 		/**

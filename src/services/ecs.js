@@ -982,7 +982,9 @@ function create(app) {
 				// Preference: owned and active > owned but deleted > unassigned record > no record > common ticket as template
 				const owned = Boolean(purchase && purchase.device_ref === device.id);
 				const rank = owned ? (purchase.status === 'active' ? 0 : 1) : (ticket.kind === 'common' ? 4 : (purchase ? 2 : 3));
-				candidates.push({ ticket, purchase, owned, rank });
+				// An existing record decides the file, so the ticket sent is the one its ID names
+				const file = (purchase && app.services.purchases.ticketForRecord(purchase, device)) || ticket;
+				candidates.push({ ticket: file, purchase, owned, rank });
 			}
 
 			candidates.sort((a, b) => a.rank - b.rank);

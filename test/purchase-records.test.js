@@ -198,6 +198,107 @@ test('system transfer when both consoles have the same common ticket', async t =
 	assert.deepEqual(services.purchases.tivsForDevice(to), ['900.0']);
 });
 
+test('a record never gets another ticket of its title', async t => {
+	const { app, admin, services } = await setup(t);
+	const device = register(app);
+	const embeddedId = base64 => Buffer.from(base64, 'base64').readBigUInt64BE(0x1D0).toString();
+	const buy = async () => {
+		const { body } = await app.soap('ecs', 'AccountPurchaseTitle', { ...auth(device), TitleId: GAME });
+		return [body.TitleIdTicketId.TicketId, embeddedId(body.ETickets)];
+	};
+	const old = makeTicket({ ticketId: '900', titleId: GAME, consoleId: 0 });
+	const { ticket } = (await admin.post('tickets', old)).data;
+	assert.deepEqual(await buy(), ['900', '900']);
+
+	// A newer common ticket does not replace the one the record names
+	await admin.post('tickets', makeTicket({ ticketId: '901', titleId: GAME, consoleId: 0, titleVersion: 16 }));
+	assert.deepEqual(await buy(), ['900', '900']);
+
+	// Its file goes away: refused, not answered with 901. The same file coming back restores it.
+	await admin.del(`tickets/${ticket.id}`);
+	assert.equal(services.purchases.resolveTicket(device, '900').reason, 'no-ticket-file');
+	const again = (await admin.post('tickets', old)).data.ticket;
+	assert.ok(services.purchases.resolveTicket(device, '900').ticket);
+	assert.equal((await admin.get(`tickets/${again.id}`)).data.purchases.length, 1);
+
+	// Claim does not tie a personal record without a file to the common ticket
+	const manual = (await admin.post('purchases/import', { format: 'json', data: [{ ticket_id: '12345', title_id: GAME }] })).data;
+	assert.equal(manual.created, 1, JSON.stringify(manual));
+	await admin.post('purchases/claim');
+	assert.equal(services.purchases.findByTicketId('12345').ticket_ref, null);
+});
+
+test('imports without ticket files keep one record per console; numbered records survive a restore', async t => {
+	const { app, admin, services } = await setup(t);
+	register(app);
+	register(app, secondId);
+	const { ticket } = (await admin.post('tickets', makeTicket({ ticketId: '0', titleId: GAME, consoleId: 0 }))).data;
+	await admin.post('purchases/issue', { titles: [GAME], devices: 'all' });
+	let data = (await admin.get('purchases/export', { query: { format: 'json' } })).data;
+	app.app.db.run('DELETE FROM purchases');
+	await admin.del(`tickets/${ticket.id}`);
+	let result = (await admin.post('purchases/import', { format: 'json', data })).data;
+	assert.deepEqual([result.created, result.updated, result.errors], [2, 0, []]);
+
+	app.app.db.run('DELETE FROM purchases');
+	await admin.post('tickets', makeTicket({ ticketId: '0', titleId: GAME, consoleId: 0 }));
+	app.app.settings.set('ecs.numberCommonTicketRecords', true);
+	await admin.post('purchases/issue', { titles: [GAME], devices: 'all' });
+	data = (await admin.get('purchases/export', { query: { format: 'json' } })).data;
+
+	// The file's ID is accepted for one record while numbering is on
+	const first = services.purchases.findByTicketId('1');
+	assert.equal((await admin.put(`purchases/${first.id}`, { ticket_id: '0' })).data.ticket_id, '0');
+
+	// Revoking a numbered record also covers the ID inside its file
+	const second = services.purchases.findByTicketId('2');
+	await admin.put(`purchases/${second.id}`, { status: 'revoked' });
+	assert.equal(services.purchases.resolveTicket(services.devices.findByDeviceId(secondId), '0').reason, 'revoked');
+
+	app.app.db.run('DELETE FROM purchases');
+	app.app.settings.set('ecs.numberCommonTicketRecords', false);
+	result = (await admin.post('purchases/import', { format: 'json', data })).data;
+	assert.deepEqual([result.created, result.errors], [2, []]);
+	assert.ok(services.purchases.ticketForRecord(services.purchases.findByTicketId('2')));
+});
+
+test('unknown requests: an existing record resolves them, another console\'s common record does not', async t => {
+	const { app, admin } = await setup(t);
+	const one = register(app);
+	const two = register(app, secondId);
+	await admin.post('purchases', { ticket_id: '777', title_id: GAME, device_ref: one.id });
+	await app.soap('ecs', 'AccountGetETickets', { ...auth(one), TicketId: '777' });
+	let [entry] = (await admin.get('purchases/unknown')).data.items;
+	assert.ok(entry.purchase_id);
+	assert.equal((await admin.post(`purchases/unknown/${entry.id}/resolve`, {})).status, 200);
+
+	await admin.post('tickets', makeTicket({ ticketId: '0', titleId: GAME, consoleId: 0 }));
+	await admin.post('tickets', makeTicket({ ticketId: '0', titleId: DEMO, consoleId: 0 }));
+	await admin.post('purchases', { title_id: DEMO, device_ref: two.id });
+	await app.soap('ecs', 'AccountGetETickets', { ...auth(one), TicketId: '0' });
+	[entry] = (await admin.get('purchases/unknown')).data.items;
+	assert.deepEqual([entry.purchase_id, entry.library_title_id, entry.library_title_count], [null, null, 2]);
+	const resolved = await admin.post(`purchases/unknown/${entry.id}/resolve`, { title_id: DEMO });
+	assert.equal(resolved.data.purchase.device_ref, one.id, JSON.stringify(resolved.data));
+});
+
+test('personal tickets: ticket_ref edits obey the one-record rule; transfers respect revocation', async t => {
+	const { app, admin, services } = await setup(t);
+	const one = register(app);
+	const two = register(app, secondId);
+	const first = (await admin.post('tickets', makeTicket({ ticketId: '500', titleId: GAME }))).data;
+	const second = (await admin.post('tickets', makeTicket({ ticketId: '501', titleId: GAME }))).data;
+	const clash = await admin.put(`purchases/${first.purchase.id}`, { ticket_ref: second.ticket.id });
+	assert.equal(clash.status, 409);
+	assert.match(clash.data.error, /already has its purchase record/);
+
+	const { ticket } = services.tickets.importTicket(makeTicket({ ticketId: '900', titleId: DEMO, consoleId: 0 }));
+	services.purchases.issue(ticket, [one, two]);
+	app.app.db.run('UPDATE purchases SET status = \'revoked\' WHERE device_ref = ? AND ticket_id = \'900\'', [two.id]);
+	services.purchases.transferRecords(one.id, two.id);
+	assert.equal(services.purchases.resolveTicket(two, '900').reason, 'revoked');
+});
+
 test('upgrade keeps records and their transactions, and gives orphan personal tickets a record', t => {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'soap-upgrade-'));
 	const file = path.join(dir, 'soap.db');

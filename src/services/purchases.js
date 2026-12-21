@@ -140,22 +140,27 @@ function create(app) {
 		},
 
 		/**
-		 * The library file served for a record: the linked file, else a personal ticket with the
-		 * record's ID and title (this device's console first), else the title's common ticket.
+		 * The library file served for a record: the linked file, else the one with the record's ticket
+		 * ID and title (this device's personal ticket, then common, then any personal ticket). Another
+		 * ticket of the title is never substituted; only a numbered record takes any common ticket of it.
 		 */
 		ticketForRecord(purchase, device = null) {
 			const { tickets } = app.services;
 			const linked = purchase.ticket_ref ? tickets.get(purchase.ticket_ref) : null;
 
-			if (linked && linked.title_id === purchase.title_id && (linked.kind === 'common' || linked.ticket_id === purchase.ticket_id)) {
+			if (linked && linked.title_id === purchase.title_id
+				&& (linked.ticket_id === purchase.ticket_id || (purchase.numbered && linked.kind === 'common'))) {
 				return linked;
 			}
 
-			const consoleId = device && device.console_id;
-			const personal = tickets.findByTicketId(purchase.ticket_id, purchase.title_id).filter(ticket => ticket.kind === 'personal');
+			if (purchase.numbered) {
+				return tickets.findCommon(purchase.platform, purchase.title_id) || null;
+			}
 
-			return personal.find(ticket => consoleId && ticket.console_id === consoleId) || personal[0]
-				|| tickets.findCommon(purchase.platform || platformForTitleId(purchase.title_id), purchase.title_id) || null;
+			const consoleId = device && device.console_id;
+			const rank = ticket => (ticket.kind === 'common' ? 1 : (consoleId && ticket.console_id === consoleId ? 0 : 2));
+
+			return tickets.findByTicketId(purchase.ticket_id, purchase.title_id).sort((a, b) => rank(a) - rank(b) || a.id - b.id)[0] || null;
 		},
 
 		/** The next ticket number for a record of a common ticket (never reused, never a personal ticket's ID). */
@@ -175,7 +180,8 @@ function create(app) {
 		 * The record that stops this ticket + device combination from being recorded, or null.
 		 *  - a personal ticket has exactly one record;
 		 *  - a common ticket: one record per device and title;
-		 *  - without a ticket file the kind is unknown: one record per ticket ID and title.
+		 *  - without a ticket file the kind is unknown: only records of different devices can coexist
+		 *    (that is only possible for a common ticket).
 		 */
 		conflictFor({ ticket_id: ticketId, title_id: titleId, device_ref: deviceRef, ticket = null }, excludeId = null) {
 			const other = row => row && row.id !== excludeId;
@@ -187,7 +193,8 @@ function create(app) {
 				return numbered || (other(own) ? own : null);
 			}
 
-			return service.listByTicketId(ticketId, titleId).find(other) || null;
+			return service.listByTicketId(ticketId, titleId).find(row => other(row)
+				&& (ticket || !deviceRef || !row.device_ref || row.device_ref === deviceRef)) || null;
 		},
 
 		conflictMessage(purchase, ticket = null) {
@@ -254,8 +261,6 @@ function create(app) {
 				return refuse('unknown');
 			}
 
-			// Every device record is of the device's platform; other records must match it
-			const rows = service.listByTicketId(id).filter(row => !device || row.platform === device.platform || row.device_ref === device.id);
 			const serve = purchase => {
 				const ticket = service.ticketForRecord(purchase, device);
 
@@ -275,7 +280,7 @@ function create(app) {
 					return serve(own);
 				}
 
-				const inactive = rows.find(row => row.device_ref === device.id);
+				const inactive = db.get('SELECT * FROM purchases WHERE device_ref = ? AND ticket_id = ? ORDER BY purchased_at DESC, id DESC LIMIT 1', [device.id, id]);
 
 				if (inactive) {
 					return refuse(inactive.status, inactive);
@@ -283,7 +288,9 @@ function create(app) {
 			}
 
 			// 2. Records without an owner (and, for lookups without a device, any record)
-			const open = rows.filter(row => !device || !row.device_ref);
+			const open = device
+				? db.all('SELECT * FROM purchases WHERE ticket_id = ? AND platform = ? AND device_ref IS NULL ORDER BY id', [id, device.platform])
+				: service.listByTicketId(id);
 			const active = open.filter(row => row.status === 'active');
 
 			if (device && new Set(active.map(row => row.title_id)).size > 1) {
@@ -307,7 +314,11 @@ function create(app) {
 			}
 
 			// 3. Records of other devices. A common ticket is not tied to them.
-			const foreign = device ? rows.filter(row => row.device_ref && row.device_ref !== device.id && !isCommon(row)) : [];
+			const foreign = device
+				? db.all(`SELECT p.* FROM purchases p WHERE p.ticket_id = ? AND p.platform = ? AND p.device_ref <> ? AND p.numbered = 0
+					AND NOT EXISTS (SELECT 1 FROM tickets t WHERE t.ticket_id = p.ticket_id AND t.title_id = p.title_id AND t.kind = 'common')
+					ORDER BY p.status = 'active' DESC, p.id LIMIT 1`, [id, device.platform, device.id])
+				: [];
 
 			if (foreign.length) {
 				const usable = settings.get('ecs.serveOtherDevicesTickets') && foreign.find(row => row.status === 'active');
@@ -316,14 +327,21 @@ function create(app) {
 			}
 
 			// 4. No record: only common tickets
-			const samePlatform = ticket => !device || ticket.platform === device.platform;
-			const library = app.services.tickets.findByTicketId(id).filter(samePlatform);
+			const library = db.all('SELECT id, title_id, platform, kind FROM tickets WHERE ticket_id = ? ORDER BY id', [id])
+				.filter(ticket => !device || ticket.platform === device.platform);
 			const common = library.filter(ticket => ticket.kind === 'common');
 
 			if (common.length && settings.get('ecs.serveUnrecordedTickets')) {
-				return new Set(common.map(ticket => ticket.title_id)).size > 1
-					? refuse('ambiguous')
-					: { ticket: common[0], purchase: null, reason: null };
+				if (new Set(common.map(ticket => ticket.title_id)).size > 1) {
+					return refuse('ambiguous');
+				}
+
+				// The device's record of this title can have another ID (a numbered record): its status still counts
+				const own = device ? service.findForTicket(common[0], device.id) : null;
+
+				return own && own.status !== 'active'
+					? refuse(own.status, own)
+					: { ticket: app.services.tickets.get(common[0].id), purchase: own || null, reason: null };
 			}
 
 			return refuse(library.some(ticket => ticket.kind === 'personal') ? 'no-record' : 'unknown');
@@ -363,9 +381,12 @@ function create(app) {
 		 */
 		create(values) {
 			let ticketId = normalizeTicketId(values.ticket_id);
+			let numbered = Boolean(values.numbered);
 			const titleId = normalizeTitleId(values.title_id);
 			const linked = values.ticket_ref ? app.services.tickets.get(values.ticket_ref) : null;
-			const known = linked || (titleId ? service.ticketForRecord({ ticket_id: ticketId || '0', title_id: titleId, platform: values.platform }) : null);
+			const known = linked || (titleId ? (ticketId
+				? service.ticketForRecord({ ticket_id: ticketId, title_id: titleId, platform: values.platform || platformForTitleId(titleId), numbered: values.numbered })
+				: app.services.tickets.findCommon(values.platform || platformForTitleId(titleId), titleId)) : null);
 			const fromCommon = Boolean(known && known.kind === 'common');
 
 			if (!ticketId && !(fromCommon && !values.ticket_id)) {
@@ -388,7 +409,7 @@ function create(app) {
 				throw new Error(`status must be one of ${STATUSES.join(', ')}`);
 			}
 
-			if (linked && (linked.title_id !== titleId || (!fromCommon && linked.ticket_id !== ticketId))) {
+			if (linked && (linked.title_id !== titleId || (ticketId && linked.ticket_id !== ticketId && !(fromCommon && values.numbered)))) {
 				throw new Error(`Ticket file #${linked.id} is ticket ${linked.ticket_id} for title ${linked.title_id}, not ticket ${ticketId} for title ${titleId}`);
 			}
 
@@ -404,18 +425,20 @@ function create(app) {
 
 			if (fromCommon && settings.get('ecs.numberCommonTicketRecords') && (!ticketId || ticketId === known.ticket_id)) {
 				ticketId = service.nextTicketNumber();
+				numbered = true;
 			}
 
 			const now = Date.now();
 			const limits = values.limits === undefined || values.limits === null ? null
 				: (typeof values.limits === 'string' ? values.limits : JSON.stringify(values.limits));
 
-			const id = db.run(`INSERT INTO purchases (platform, ticket_id, tiv_version, title_id, device_ref, ticket_ref, item_id,
+			const id = db.run(`INSERT INTO purchases (platform, ticket_id, numbered, tiv_version, title_id, device_ref, ticket_ref, item_id,
 				transaction_id, price_amount, currency, license_kind, limits, status, purchased_at, source, notes, created_at, updated_at)
-				VALUES (:platform, :ticket_id, :tiv_version, :title_id, :device_ref, :ticket_ref, :item_id,
+				VALUES (:platform, :ticket_id, :numbered, :tiv_version, :title_id, :device_ref, :ticket_ref, :item_id,
 				:transaction_id, :price_amount, :currency, :license_kind, :limits, :status, :purchased_at, :source, :notes, :created_at, :updated_at)`, {
 				platform,
 				ticket_id: ticketId,
+				numbered: numbered ? 1 : 0,
 				tiv_version: Number(values.tiv_version) || 0,
 				title_id: titleId,
 				device_ref: values.device_ref || null,
@@ -536,7 +559,7 @@ function create(app) {
 						continue;
 					}
 
-					if (row.status === 'active' && own.status !== 'active') {
+					if (row.status === 'active' && own.status === 'deleted') {
 						db.run('UPDATE purchases SET status = \'active\', updated_at = ? WHERE id = ?', [now, own.id]);
 						moved++;
 					}
@@ -546,6 +569,12 @@ function create(app) {
 
 				return moved;
 			});
+		},
+
+		/** Link records without a file to a common ticket that was just added (again) to the library. */
+		relinkCommonTicket(ticket) {
+			return db.run(`UPDATE purchases SET ticket_ref = ?, updated_at = ? WHERE ticket_ref IS NULL AND platform = ? AND title_id = ?
+				AND (numbered = 1 OR ticket_id = ?)`, [ticket.id, Date.now(), ticket.platform, ticket.title_id, ticket.ticket_id]).changes;
 		},
 
 		/**

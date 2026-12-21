@@ -418,7 +418,7 @@ test('purchases: CSV export -> import round trip', async t => {
 	assert.match(exported.headers.get('content-disposition'), /attachment; filename="purchases-\d{4}-\d{2}-\d{2}\.csv"/);
 	assert.match(exported.headers.get('content-type'), /text\/csv/);
 	const csv = exported.body.toString('utf8');
-	assert.equal(csv.split('\r\n')[0], 'ticket_id,ticket_id_hex,tiv_version,platform,title_id,title_name,device_id,account_id,status,license_kind,price_amount,currency,limits,item_id,transaction_id,purchased_at,source,notes,ticket_file');
+	assert.equal(csv.split('\r\n')[0], 'ticket_id,ticket_id_hex,tiv_version,platform,title_id,title_name,device_id,account_id,status,license_kind,price_amount,currency,limits,item_id,transaction_id,purchased_at,source,notes,ticket_file,numbered');
 	assert.match(csv, /'=HYPERLINK/, 'formula cells are neutralised');
 	assert.match(csv, /,-1\.50,/, 'negative numbers are not');
 

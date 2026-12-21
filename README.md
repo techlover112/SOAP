@@ -100,7 +100,7 @@ Consoles ask ECS for tickets by **ticket ID** (sent as "TIVs": `<ticketId>.<vers
 - A **personal ticket** has exactly one record, and is only served through it.
 - A **common ticket** (console ID 0) is a template for any number of records, one per console. Create them with **Issue common tickets…**, with **Add record** (title ID and device are enough), or let a console buy the title (`AccountPurchaseTitle` / `DownloadExpressETicket`).
 - Every record of a common ticket uses the ticket ID inside the file, so what ECS advertises matches what the console installs. The Wii U compares the two and deletes installed tickets the list lacks. Ticket files are never edited: that would break their signature.
-- Common tickets of several titles can carry the same ID (e.g. 0). ECS asks by ID only, so one console can be sent just one of them (the newest record); the others are marked **Shared ticket ID**.
+- Common tickets of several titles can carry the same ID (e.g. 0). ECS asks by ID only, so one console can be sent just one of them (the newest record). All records that share an ID on a console are marked **Shared ticket ID**.
 - **Experimental, off by default:** the setting `ecs.numberCommonTicketRecords` numbers new records of common tickets 1, 2, 3... instead. The advertised ID then differs from the one in the file, so the console may request the ticket again or delete it. Try it only on a console whose tickets you have backed up.
 
 - Upload tickets on the **Ticket library** page: personal tickets dumped from your own consoles, and `cetk` common tickets. Files in `titles/` are imported at startup.
