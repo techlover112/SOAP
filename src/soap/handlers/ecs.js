@@ -328,7 +328,7 @@ const actions = {
 	 */
 	async GetAccountStatus(ctx) {
 		const ecs = ctx.services.ecs;
-		const serviceUrls = ctx.services.domains.serviceUrls(ctx.platform);
+		const serviceUrls = ctx.services.domains.serviceUrls(ctx.platform, ctx.request && ctx.request.hostname);
 		const level = String(ctx.get('ServiceLevel') || 'SHOP').toUpperCase();
 
 		if (level === 'SYSTEM') {

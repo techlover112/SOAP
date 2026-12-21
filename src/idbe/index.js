@@ -58,7 +58,7 @@ function createIdbeRouter(app) {
 		}
 
 		const host = app.services.domains ? app.services.domains.match(request.hostname) : matchHost(request.hostname);
-		const platform = host && host.kind === 'idbe' ? host.platform : platformForTitleId(titleId);
+		const platform = host && host.kind === 'idbe' && host.platform ? host.platform : platformForTitleId(titleId);
 
 		if (!platform) {
 			return response.sendStatus(404);

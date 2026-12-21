@@ -250,6 +250,49 @@ function platformForUserAgent(userAgent) {
 	return PLATFORM_IDS.find(id => userAgent.startsWith(`${PLATFORMS[id].userAgentPrefix} `)) || null;
 }
 
+// Label that names the platform in a short hostname: ecs.wup.example.com, ecs.c.example.com
+const PLATFORM_LABELS = { wup: 'wup', ctr: 'c' };
+
+// Service names for short hostnames: "<name>.<anything>", e.g. ecs.example.com
+const SHORT_HOSTS = {
+	ecs: 'ecs',
+	ias: 'ias',
+	cas: 'cas',
+	nus: 'nus',
+	ccs: 'ccs',
+	ccsCdn: 'ccs.cdn',
+	nusCdn: 'nus.cdn',
+	idbe: 'idbe',
+	pushmore: 'pushmore',
+	pushmo: 'pushmo'
+};
+
+/**
+ * Service a short hostname names, whatever base domain follows: ecs.wup.example.com (Wii U),
+ * ecs.c.example.com (3DS) or ecs.example.com (platform left open: null).
+ * Returns { platform, kind, base } (base = the rest of the name) or null.
+ */
+function matchShortHost(hostname) {
+	const host = String(hostname || '').toLowerCase();
+	const [kind, prefix] = Object.entries(SHORT_HOSTS)
+		.filter(entry => host.startsWith(`${entry[1]}.`))
+		.sort((a, b) => b[1].length - a[1].length)[0] || [];
+
+	if (!kind) {
+		return null;
+	}
+
+	const rest = host.slice(prefix.length + 1);
+	const platform = PLATFORM_IDS.find(id => rest.startsWith(`${PLATFORM_LABELS[id]}.`) && PLATFORMS[id].hosts[kind]) || null;
+
+	return { platform, kind, base: platform ? rest.slice(PLATFORM_LABELS[platform].length + 1) : rest };
+}
+
+/** The short hostname of a service on a base domain (inverse of matchShortHost). */
+function shortHost({ platform = null, kind, base }) {
+	return [SHORT_HOSTS[kind], platform && PLATFORM_LABELS[platform], base].filter(Boolean).join('.');
+}
+
 /**
  * Match a hostname against the platform host prefixes.
  * Returns { platform, kind } where kind is a key of PLATFORMS[x].hosts, or null.
@@ -292,5 +335,7 @@ module.exports = {
 	consoleIdFromDeviceId,
 	platformForDeviceType,
 	platformForUserAgent,
-	matchHost
+	matchHost,
+	matchShortHost,
+	shortHost
 };

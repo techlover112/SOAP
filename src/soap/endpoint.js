@@ -81,7 +81,7 @@ function redactXml(xml, names) {
 function resolvePlatform(request, fields, settings, services) {
 	const host = services && services.domains ? services.domains.match(request.hostname) : matchHost(request.hostname);
 
-	if (host) {
+	if (host && host.platform) {
 		return host.platform;
 	}
 

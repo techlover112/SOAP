@@ -7,12 +7,13 @@
 //   - the URLs handed to consoles (GetAccountStatus ServiceURLs, NUS content
 //     prefixes...), so consoles keep talking to the configured hostnames.
 //
-// Unconfigured services fall back to Nintendo's original hostnames, and
-// routing also accepts any hostname starting with the original prefix
-// (ecs.wup.shop.<anything>), as earlier versions of this server did.
+// Routing also accepts any hostname that starts with the service's name:
+// ecs.wup.shop.<anything>, ecs.wup.<anything> (ecs.c.<anything> on the 3DS), or just
+// ecs.<anything> (the platform then comes from the request). URLs of unconfigured services follow the hostname the console
+// used, so it stays on this server; without one they are Nintendo's originals.
 
 const settingsModule = require('../database/settings');
-const { PLATFORMS, PLATFORM_IDS, HOST_KINDS, HOST_KIND_LABELS, hostKindsFor, matchHost } = require('../lib/platforms');
+const { PLATFORMS, PLATFORM_IDS, HOST_KINDS, HOST_KIND_LABELS, hostKindsFor, matchHost, matchShortHost, shortHost } = require('../lib/platforms');
 
 const DEFAULT_SCHEMES = {
 	ecs: 'https',
@@ -201,11 +202,13 @@ function create(app) {
 		/**
 		 * Which platform/service a hostname belongs to. Order:
 		 *   1. an exact configured hostname
-		 *   2. Nintendo's own prefixes (ecs.wup.shop.<anything>, ecs.c.shop.<anything>...),
+		 *   2. Nintendo's own prefixes (ecs.wup.shop.<anything>, ecs.c.shop.<anything>...) and
+		 *      their short forms (ecs.wup.<anything>, ecs.c.<anything>),
 		 *      which already name the platform and service unambiguously
 		 *   3. the most specific configured wildcard (longest suffix), so a broad
 		 *      "*.example.com" never captures a name another rule identifies better
-		 * Returns { platform, kind, configured } or null.
+		 *   4. the service's name alone (ecs.<anything>), which leaves the platform open
+		 * Returns { platform, kind, configured } or null. platform is null in case 4.
 		 */
 		match(hostname) {
 			if (!hostname) {
@@ -242,32 +245,70 @@ function create(app) {
 				return { ...prefix, configured: false };
 			}
 
-			return wildcard ? { platform: wildcard.platform, kind: wildcard.kind, configured: true } : null;
+			const short = matchShortHost(host);
+
+			if (short && short.platform) {
+				return { platform: short.platform, kind: short.kind, configured: false };
+			}
+
+			if (wildcard) {
+				return { platform: wildcard.platform, kind: wildcard.kind, configured: true };
+			}
+
+			return short ? { platform: null, kind: short.kind, configured: false } : null;
 		},
 
-		/** Hostname consoles should use for a service (first configured, else Nintendo's). */
-		publicHost(platform, kind) {
+		/**
+		 * The hostname of another service next to the one a console used:
+		 * ecs.wup.shop.example.com -> ias.wup.shop.example.com, ecs.c.example.com -> ias.c.example.com,
+		 * ecs.example.com -> ias.example.com.
+		 * Returns null when requestHost does not start with a service name.
+		 */
+		siblingHost(platform, kind, requestHost) {
+			const host = normalizeHostname(String(requestHost || '').replace(/\.$/, ''));
+
+			if (!host || host.startsWith('*.')) {
+				return null;
+			}
+
+			const names = PLATFORMS[platform].hosts;
+			const long = Object.values(names).filter(prefix => host.startsWith(`${prefix}.`)).sort((a, b) => b.length - a.length)[0];
+
+			if (long) {
+				return `${names[kind]}.${host.slice(long.length + 1)}`;
+			}
+
+			const short = matchHost(host) ? null : matchShortHost(host);
+
+			return short ? shortHost({ ...short, kind }) : null;
+		},
+
+		/**
+		 * Hostname consoles should use for a service: the first configured one, else the sibling of the
+		 * hostname the console just used (requestHost), else Nintendo's.
+		 */
+		publicHost(platform, kind, requestHost = null) {
 			const configured = (service.getHosts()[platform][kind] || []).find(host => !host.startsWith('*.'));
 
-			return configured || PLATFORMS[platform].officialHosts[kind];
+			return configured || service.siblingHost(platform, kind, requestHost) || PLATFORMS[platform].officialHosts[kind];
 		},
 
 		/** Absolute URL for a service, e.g. url('wup', 'ecs', '/ecs/services/ECommerceSOAP'). */
-		url(platform, kind, path = '') {
-			return `${service.getSchemes()[kind]}://${service.publicHost(platform, kind)}${path}`;
+		url(platform, kind, path = '', requestHost = null) {
+			return `${service.getSchemes()[kind]}://${service.publicHost(platform, kind, requestHost)}${path}`;
 		},
 
-		/** The eight ServiceURLs entries ECS GetAccountStatus returns, built from the configured hostnames. */
-		serviceUrls(platform) {
+		/** The eight ServiceURLs entries ECS GetAccountStatus returns. requestHost: the hostname the console used. */
+		serviceUrls(platform, requestHost = null) {
 			return [
-				{ Name: 'ContentPrefixURL', URI: service.url(platform, 'ccsCdn', '/ccs/download') },
-				{ Name: 'UncachedContentPrefixURL', URI: service.url(platform, 'ccs', '/ccs/download') },
-				{ Name: 'SystemContentPrefixURL', URI: service.url(platform, 'nusCdn', '/ccs/download') },
-				{ Name: 'SystemUncachedContentPrefixURL', URI: service.url(platform, 'ccs', '/ccs/download') },
-				{ Name: 'EcsURL', URI: service.url(platform, 'ecs', '/ecs/services/ECommerceSOAP') },
-				{ Name: 'IasURL', URI: service.url(platform, 'ias', '/ias/services/IdentityAuthenticationSOAP') },
-				{ Name: 'CasURL', URI: service.url(platform, 'cas', '/cas/services/CatalogingSOAP') },
-				{ Name: 'NusURL', URI: service.url(platform, 'nus', '/nus/services/NetUpdateSOAP') }
+				{ Name: 'ContentPrefixURL', URI: service.url(platform, 'ccsCdn', '/ccs/download', requestHost) },
+				{ Name: 'UncachedContentPrefixURL', URI: service.url(platform, 'ccs', '/ccs/download', requestHost) },
+				{ Name: 'SystemContentPrefixURL', URI: service.url(platform, 'nusCdn', '/ccs/download', requestHost) },
+				{ Name: 'SystemUncachedContentPrefixURL', URI: service.url(platform, 'ccs', '/ccs/download', requestHost) },
+				{ Name: 'EcsURL', URI: service.url(platform, 'ecs', '/ecs/services/ECommerceSOAP', requestHost) },
+				{ Name: 'IasURL', URI: service.url(platform, 'ias', '/ias/services/IdentityAuthenticationSOAP', requestHost) },
+				{ Name: 'CasURL', URI: service.url(platform, 'cas', '/cas/services/CatalogingSOAP', requestHost) },
+				{ Name: 'NusURL', URI: service.url(platform, 'nus', '/nus/services/NetUpdateSOAP', requestHost) }
 			];
 		},
 

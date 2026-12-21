@@ -65,7 +65,7 @@ module.exports = {
 		async GetSystemUpdate(ctx) {
 			const target = begin(ctx);
 
-			return soapCall(ctx, () => ctx.services.nus.systemUpdateBody(target));
+			return soapCall(ctx, () => ctx.services.nus.systemUpdateBody(target, ctx.request && ctx.request.hostname));
 		},
 
 		/**

@@ -67,8 +67,8 @@ Optional configuration goes in `src/config.json` (see `src/example.config.json`)
 Run the tests with `npm test` and the linter with `npm run lint`.
 
 # Domains
-Consoles reach each service by hostname. By default the server accepts Nintendo's names: `ecs.wup.shop.<anything>` and `ecs.c.shop.<anything>` route to the Wii U and 3DS ECS, and the same pattern works for `ias`, `cas`, `nus`, `ccs`, `ccs.cdn`, `nus.cdn` and `idbe-wup.cdn`/`idbe-ctr.cdn`. The **Domains** page lets you give every service its own hostnames (for example `ecs.wup.shop.example.com`, or a wildcard like `*.wiiu.example.com`):
-- The first hostname of each service is the one consoles are told to use, in the ECS `ServiceURLs` and the NUS content prefixes.
+Consoles reach each service by hostname. By default the server accepts Nintendo's names: `ecs.wup.shop.<anything>` and `ecs.c.shop.<anything>` route to the Wii U and 3DS ECS, and the same pattern works for `ias`, `cas`, `nus`, `ccs`, `ccs.cdn`, `nus.cdn` and `idbe-wup.cdn`/`idbe-ctr.cdn`. Short names work too, on any base domain: `ecs.wup.<anything>` (Wii U), `ecs.c.<anything>` (3DS), or just `ecs.<anything>`, and the same for the other services. The **Domains** page lets you give every service its own hostnames (for example `ecs.wup.shop.example.com`, or a wildcard like `*.wiiu.example.com`):
+- The first hostname of each service is the one consoles are told to use, in the ECS `ServiceURLs` and the NUS content prefixes. A service without a configured hostname follows the name the console used: a request to `ecs.wup.shop.example.com` gets `ias.wup.shop.example.com`, and `ecs.example.com` gets `ias.example.com`. Every one of those names needs to point at this server (a wildcard DNS record does it).
 - The page can fill every service from a base domain.
 - It also generates DNS / hosts-file entries for your server's IP.
 

@@ -978,7 +978,7 @@ function create(app) {
 		 * Every title of the console's list is returned whatever the console reports as installed
 		 * (yifanlu: "the versions and metadata of all the titles corresponding to the device type and region").
 		 */
-		systemUpdateBody(scope) {
+		systemUpdateBody(scope, requestHost = null) {
 			const target = service.normalizeScope(scope, { concrete: true });
 			const domains = app.services.domains;
 			const rows = service.effectiveRows(target);
@@ -998,8 +998,8 @@ function create(app) {
 				// The official NUS sends the Wii CDN (nus.cdn.shop.wii.com) to device type 7 (kinnay
 				// NUS-Server.md); this server keeps vWii titles in the Wii U system folder, so vWii
 				// consoles get the Wii U NUS CDN hostnames like every other Wii U request.
-				ContentPrefixURL: domains.url(target.platform, 'nusCdn', '/ccs/download'),
-				UncachedContentPrefixURL: domains.url(target.platform, 'ccs', '/ccs/download'),
+				ContentPrefixURL: domains.url(target.platform, 'nusCdn', '/ccs/download', requestHost),
+				UncachedContentPrefixURL: domains.url(target.platform, 'ccs', '/ccs/download', requestHost),
 				TitleVersion: titleVersions,
 				UploadAuditData: Number.isFinite(audit) ? audit : 1,
 				TitleHash: service.titleHash(target)
