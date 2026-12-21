@@ -55,10 +55,13 @@ function statusBadge(status) {
 function ticketFileBadges(row) {
 	return [
 		row.ticket_present
-			? h('span', { title: 'A ticket file with this ticket ID is in the ticket library' }, badge('Present', 'ok'))
+			? h('span', { title: 'The ticket file served for this record is in the ticket library' }, badge(row.ticket_kind === 'common' ? 'Common' : 'Personal', 'ok'))
 			: h('span', { title: 'Upload the ticket file in the Ticket library, or consoles cannot download this ticket' }, badge('Missing', 'error')),
 		row.console_mismatch
 			? [' ', h('span', { title: `The personal ticket was issued to console ${row.ticket_console_id}, but the record belongs to console ${row.device_console_id}. It will not work on that device.` }, badge('Console mismatch', 'warn'))]
+			: null,
+		row.shared_ticket_id
+			? [' ', h('span', { title: `Another title of this console also has ticket ID ${row.ticket_id}. A console holds one ticket per ID, so only the newest record is delivered.` }, badge('Shared ticket ID', 'warn'))]
 			: null
 	];
 }
@@ -162,12 +165,12 @@ export async function editPurchase(existing, preset = {}) {
 		wide: true,
 		submitLabel: isNew ? 'Create' : 'Save',
 		intro: isNew
-			? 'A record tells ECS that a console owns a ticket. Its ticket file must be in the Ticket library for the console to download it.'
+			? 'A record tells ECS that a console owns a ticket. A personal ticket has exactly one record. A common ticket can have a record for every console: give its title ID and the device, and leave the ticket ID empty.'
 			: null,
 		values,
 		fields: [
-			{ name: 'ticket_id', label: 'Ticket ID', required: true, mono: true, placeholder: '1633213454495676 or 0x0005CD6623CC2FBC',
-				help: 'Decimal (as in TIVs) or 16 hex digits. Write 0x first if the hex value has no letters.' },
+			{ name: 'ticket_id', label: 'Ticket ID', required: !isNew, mono: true, placeholder: '1633213454495676 or 0x0005CD6623CC2FBC',
+				help: (isNew ? 'Leave empty for a common ticket: the record takes the ID inside the file. ' : '') + 'Decimal (as in TIVs) or 16 hex digits. Write 0x first if the hex value has no letters.' },
 			{ name: 'tiv_version', label: 'TIV version', type: 'number', min: 0, step: 1,
 				help: 'The number after the dot in "<ticketId>.<version>"; usually 0.' },
 			{ name: 'title_id', label: 'Title ID', mono: true, placeholder: '0005000010101A00',
@@ -190,7 +193,7 @@ export async function editPurchase(existing, preset = {}) {
 		onSubmit: async input => {
 			const body = { ...input };
 
-			for (const key of ['title_id', 'platform']) {
+			for (const key of isNew ? ['ticket_id', 'title_id', 'platform'] : ['title_id', 'platform']) {
 				if (body[key] === '') {
 					delete body[key];
 				}
@@ -223,12 +226,58 @@ export async function editPurchase(existing, preset = {}) {
 	return saved;
 }
 
+/**
+ * Give consoles their own record of common tickets (the ticket is the template; its file stays unchanged).
+ * preset: { titles: [title IDs] } or { ticket_refs: [ids], label }.
+ */
+export async function issueCommonTickets(preset = {}) {
+	const fixed = Boolean(preset.ticket_refs);
+	const result = await formDialog({
+		title: 'Issue common tickets',
+		wide: true,
+		submitLabel: 'Create records',
+		intro: `${fixed ? `${preset.label}. ` : ''}Each chosen console gets its own purchase record. All records serve the same unchanged ticket file.`,
+		values: { titles: (preset.titles || []).join('\n'), all: false },
+		fields: [
+			fixed ? null : { name: 'titles', label: 'Title IDs', type: 'textarea', rows: 4, required: true, placeholder: '0005000010101A00', help: 'One per line. Each needs a common ticket in the Ticket library.' },
+			{ name: 'all', label: 'All registered consoles', type: 'checkbox' },
+			{ name: 'devices', label: 'Or these consoles', type: 'textarea', rows: 3, placeholder: 'DeviceId or AccountId, one per line' },
+			{ name: 'notes', label: 'Notes', type: 'textarea', rows: 2 }
+		].filter(Boolean),
+		onSubmit: values => {
+			const split = text => String(text || '').split(/[\s,;]+/).filter(Boolean);
+			const devices = split(values.devices);
+
+			if (!values.all && !devices.length) {
+				throw new Error('Choose at least one console');
+			}
+
+			return api.post('purchases/issue', {
+				...(fixed ? { ticket_refs: preset.ticket_refs } : { titles: split(values.titles) }),
+				devices: values.all ? 'all' : devices,
+				notes: values.notes || null
+			});
+		}
+	});
+
+	if (result) {
+		toast([
+			`${result.created} record(s) created`,
+			result.reactivated ? `${result.reactivated} restored` : null,
+			result.existing ? `${result.existing} already there` : null,
+			result.skipped ? `${result.skipped} skipped (other platform)` : null
+		].filter(Boolean).join(', '));
+	}
+
+	return result;
+}
+
 function importDialog() {
 	return formDialog({
 		title: 'Import purchase records',
 		wide: true,
 		submitLabel: 'Import',
-		intro: 'Use a file exported from this page (CSV or JSON), or paste one. Records are matched by ticket ID; devices by DeviceId, then AccountId.',
+		intro: 'Use a file exported from this page (CSV or JSON), or paste one. Records are matched by ticket ID and title; devices by DeviceId, then AccountId.',
 		values: { format: '', mode: 'upsert' },
 		fields: [
 			{ name: 'file', label: 'File', type: 'file', accept: '.csv,.json,text/csv,application/json' },
@@ -474,7 +523,7 @@ export default {
 
 					if (values) {
 						await run('assign', { device: values.device }, result => `${result.changed} record(s) assigned`
-							+ (result.skipped ? `, ${result.skipped} skipped (other platform)` : ''));
+							+ (result.skipped ? `, ${result.skipped} skipped (other platform, or already recorded for this device)` : ''));
 					}
 				}, 'small'),
 				button('Unassign', () => run('unassign', {}, result => `${result.changed} record(s) unassigned`), 'small'),
@@ -676,6 +725,15 @@ export default {
 				content: [
 					record.console_mismatch
 						? h('div', { class: 'notice warn' }, `This personal ticket was issued to console ${record.ticket_console_id}, but the record belongs to a device with console ID ${record.device_console_id}. Consoles reject personal tickets of other consoles.`)
+						: null,
+					record.shared_ticket_id_records.length
+						? h('div', { class: 'notice warn' }, `This console also has ticket ID ${record.ticket_id} for ${record.shared_ticket_id_records.map(entry => entry.title_id).join(', ')}. ECS asks for tickets by ID only, so just the newest of these records can be delivered. Revoke the others, or use a ticket with its own ID.`)
+						: null,
+					ticket && ticket.kind === 'common' && ticket.ticket_id !== record.ticket_id
+						? h('div', { class: 'notice warn' }, `This record is numbered ${record.ticket_id}, but the ticket file contains ID ${ticket.ticket_id} and is sent unchanged. The console may ask for the ticket again or remove it. To make them match, set the ticket ID to ${ticket.ticket_id}.`)
+						: null,
+					record.ticket_id === '0'
+						? h('div', { class: 'notice' }, 'This ticket has ticket ID 0. Delivery of an ID 0 ticket through ECS is not confirmed on hardware: in one test the console downloaded it and still reported no rights for the title (105-1706).')
 						: null,
 					!record.ticket_present
 						? h('div', { class: 'notice warn' }, 'No ticket file with this ticket ID is in the ticket library, so consoles cannot download this ticket. Upload it on the Ticket library page.')
@@ -904,6 +962,11 @@ export default {
 			button('Import…', runImport),
 			button('Export CSV', () => exportAs('csv'), '', { title: 'Exports the records matching the current filters' }),
 			button('Export JSON', () => exportAs('json')),
+			button('Issue common tickets…', async () => {
+				if (await issueCommonTickets()) {
+					await refresh();
+				}
+			}),
 			button('Add record', () => editRecord(null), 'primary'));
 
 		mount(root, header, loading());

@@ -262,7 +262,7 @@ test('purchase records: create, validate, read, update, delete and list filters'
 	assert.equal(linked.data.ticket_ref, libraryTicket.id);
 	assert.equal(linked.data.ticket_present, true);
 	assert.equal(linked.data.device_ref, ctr.id);
-	assert.match((await admin.post('purchases', { ticket_id: '500', title_id: CTR_TITLE })).data.error, /already exists/);
+	assert.match((await admin.post('purchases', { ticket_id: '500', title_id: CTR_TITLE, device_ref: ctr.id })).data.error, /already exists/);
 
 	// A library ticket for another title cannot be linked
 	await app.app.db.run('DELETE FROM purchases WHERE ticket_id = ?', ['500']);

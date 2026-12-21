@@ -21,6 +21,9 @@ const { textOf } = require('../request');
 const { SoapError } = require('../errors');
 const { EcsError } = require('../../services/ecs');
 
+// Refusals worth showing under "Unknown ticket requests": the operator can fix them
+const UNSERVED_REASONS = ['unknown', 'no-ticket-file', 'no-record', 'ambiguous'];
+
 // ---- Request helpers -------------------------------------------------------------
 
 /** Text of a nested request value: child(obj, 'Payment', 'ECardPayment', 'ECardNumber'). */
@@ -404,7 +407,7 @@ const actions = {
 			const resolved = purchases.resolveTicket(device, raw);
 
 			if (!resolved.ticket && !(resolved.purchase && resolved.reason === 'no-ticket-file')) {
-				if (resolved.reason === 'unknown') {
+				if (UNSERVED_REASONS.includes(resolved.reason)) {
 					purchases.recordUnknown(ctx.platform, ticketId || raw, ctx.deviceId, ctx.action);
 				}
 
@@ -441,7 +444,8 @@ const actions = {
 	/**
 	 * TicketId (repeated; Cemu sends one, Pretendo notes there can be several) + DeviceCert ->
 	 * ETickets (base64 of the stored ticket, unchanged) + Certs (Cemu napi_ec.cpp L454-516,
-	 * cleaninty ecs.py:333-350). Unknown IDs are recorded for the web UI; when nothing can be
+	 * cleaninty ecs.py:333-350). Each ID is resolved on its own: NIM skips AccountGetETicketDetails
+	 * when it imports a single ticket, so nothing may depend on that call. Unknown IDs are recorded for the web UI; when nothing can be
 	 * served the answer is 701 ECS_NO_PERMISSION (Cemu napi.h).
 	 */
 	async AccountGetETickets(ctx) {
@@ -458,6 +462,7 @@ const actions = {
 		}
 
 		const tickets = [];
+		const served = [];
 
 		for (const raw of ids) {
 			const ticketId = purchases.normalizeTicketId(raw);
@@ -465,10 +470,11 @@ const actions = {
 
 			if (resolved.ticket) {
 				tickets.push(resolved.ticket.data);
+				served.push(`${raw} -> ${resolved.ticket.title_id} (${resolved.ticket.kind}, ${resolved.ticket.data.length} bytes)`);
 				continue;
 			}
 
-			if (resolved.reason === 'unknown' || resolved.reason === 'no-ticket-file') {
+			if (UNSERVED_REASONS.includes(resolved.reason)) {
 				purchases.recordUnknown(ctx.platform, ticketId || raw, ctx.deviceId, ctx.action);
 			}
 
@@ -479,9 +485,19 @@ const actions = {
 			throw new EcsError('NO_PERMISSION', 'ECS - None of the requested tickets are available');
 		}
 
+		const certs = ctx.services.tickets.getCerts(device.platform);
+
+		// IDs and sizes only: the ticket bytes stay out of the log
+		ctx.logger.info(`[ECS] ${ctx.action}: device ${ctx.deviceId} gets ${tickets.length} of ${ids.length} ticket(s) with ${certs.length} certificate(s): ${served.slice(0, 20).join(', ')}${served.length > 20 ? ', ...' : ''}`);
+
+		// NIM matches the number of tickets and expects at least two certificates (the ticket signer and its CA)
+		if (tickets.length < ids.length || certs.length < 2) {
+			ctx.logger.warn(`[ECS] ${ctx.action}: incomplete answer for device ${ctx.deviceId}; the console may discard all of it`);
+		}
+
 		return {
 			ETickets: tickets,
-			Certs: ctx.services.tickets.getCerts(device.platform)
+			Certs: certs
 		};
 	},
 
@@ -603,7 +619,8 @@ const actions = {
 	 * DownloadExpressETicket (ItemId, TitleId, Limits*, DeviceCert) plus an optional Payment
 	 * (eCard). Response = Balance (the Wii's PurchaseTitle sends it first), Transactions,
 	 * ETickets, Certs, TitleIdTicketId as DownloadExpressETicket. Only succeeds when the ticket
-	 * library holds a personal ticket of this title for this console.
+	 * library holds a personal ticket of this title for this console, or a common ticket of the
+	 * title: each buyer then gets their own purchase record of it.
 	 */
 	async AccountPurchaseTitle(ctx) {
 		const device = requireAccount(ctx);

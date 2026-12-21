@@ -479,11 +479,10 @@ module.exports = function register(router, app) {
 			const { ticket, created } = tickets.importTicket(buffer, { platform: ticketPlatform, source: 'upload' });
 			let purchase = null;
 
-			if (purchases && purchases.onTicketImported) {
-				const before = purchases.findByTicketId ? purchases.findByTicketId(ticket.ticket_id) : null;
-				const row = purchases.onTicketImported(ticket);
+			if (purchases) {
+				const record = purchases.recordImportedTicket(ticket);
 
-				purchase = row ? { id: row.id, created: !before, device_ref: row.device_ref } : null;
+				purchase = record ? { id: record.purchase.id, created: record.created, device_ref: record.purchase.device_ref } : null;
 			}
 
 			return {

@@ -260,7 +260,7 @@ function completeTransfer(ctx, target) {
 
 	const registered = db.transaction(() => {
 		if (source && source.id !== target.id) {
-			moved.purchases = db.run('UPDATE purchases SET device_ref = ?, updated_at = ? WHERE device_ref = ?', [target.id, now, source.id]).changes;
+			moved.purchases = ctx.services.purchases.transferRecords(source.id, target.id);
 			moved.balance = Number(source.balance) || 0;
 
 			if (moved.balance) {

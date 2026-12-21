@@ -289,7 +289,7 @@ test('XML: parse reads status elements (tsl status documents) and rejects unsafe
 	assert.equal(parsed.type, 'tsl');
 	assert.equal(parsed.lists.length, 2);
 	assert.equal(parsed.lists[0].tasks[0].is_dummy, false);
-	assert.deepEqual(parsed.lists[0].tasks[0].status, { condition: 'failed', result: '123', errorCode: '-5' });
+	assert.deepEqual(parsed.lists[0].tasks[0].status, { condition: 'failed', result: '123', errorCode: '-5', decoded: { hex: '0x0000007B', name: null, description: null } });
 
 	assert.throws(() => pushmore.parse('<!DOCTYPE x [<!ENTITY a "b">]><autoTitleDelivery formatVersion="1" type="dtl"/>'), /DOCTYPE/);
 	assert.throws(() => pushmore.parse('<autoTitleDelivery formatVersion="1" type="dtl"><taskList></autoTitleDelivery>'), /well-formed/);

@@ -5,6 +5,17 @@
 // these records to build a console's TIV list (GetAccountStatus,
 // AccountListETicketIds), to answer AccountGetETickets /
 // AccountGetETicketDetails, and for purchase history.
+//
+// Personal ticket: exactly one record with the ticket's own ID, and it is only
+// served through it.
+// Common ticket (console ID 0): a template for any number of records, one per
+// console and title, all serving the same unchanged file. A record carries the ID
+// inside the file, so the TIV list and the ticket a console installs agree (NIM
+// compares them). Ticket files are never edited: changing one breaks its signature.
+// ecs.numberCommonTicketRecords (off by default) numbers the records 1, 2, 3...
+// instead, as an experiment; the file then no longer matches the advertised ID.
+//
+// Ticket IDs are not unique across titles, so files are looked up by ID and title.
 
 const crypto = require('crypto');
 const settingsModule = require('../database/settings');
@@ -13,7 +24,7 @@ const { normalizeTitleId, platformForTitleId } = require('../lib/platforms');
 settingsModule.define('ecs.serveUnrecordedTickets', {
 	group: 'ECS',
 	default: true,
-	description: 'Serve a ticket from the ticket library when a console asks for its TicketId even if no purchase record exists for it.'
+	description: 'Serve a common ticket from the ticket library when a console asks for its TicketId even if the console has no purchase record for it. Personal tickets always need their purchase record.'
 });
 
 settingsModule.define('ecs.serveOtherDevicesTickets', {
@@ -25,10 +36,24 @@ settingsModule.define('ecs.serveOtherDevicesTickets', {
 settingsModule.define('ecs.autoCreatePurchases', {
 	group: 'ECS',
 	default: true,
-	description: 'Create a purchase record automatically for each personal ticket added to the ticket library (and assign it to the device with the matching console ID).'
+	description: 'Create the purchase record automatically for each personal ticket added to the ticket library (and assign it to the device with the matching console ID). Personal tickets are not served without their record.'
+});
+
+settingsModule.define('ecs.numberCommonTicketRecords', {
+	group: 'ECS',
+	default: false,
+	description: 'EXPERIMENTAL. Give each new purchase record made from a common ticket the next number (1, 2, 3...) as its ticket ID / TIV, instead of the ID inside the ticket file. The file is still sent unchanged, so the console installs a ticket whose ID differs from the list and may request it again or delete it. Existing records keep their IDs.'
 });
 
 const STATUSES = ['active', 'revoked', 'deleted'];
+
+/** A record that breaks the ownership rules; purchase is the record in the way. */
+class PurchaseConflictError extends Error {
+	constructor(message, purchase) {
+		super(message);
+		this.purchase = purchase;
+	}
+}
 
 /** A 64-bit decimal ticket ID string, or null. */
 function normalizeTicketId(value) {
@@ -74,10 +99,105 @@ function create(app) {
 			return db.get('SELECT * FROM purchases WHERE id = ?', [id]);
 		},
 
+		/** Every record with this ticket ID (optionally for one title), oldest first. */
+		listByTicketId(ticketId, titleId = null) {
+			const id = normalizeTicketId(ticketId);
+
+			if (!id) {
+				return [];
+			}
+
+			return titleId
+				? db.all('SELECT * FROM purchases WHERE ticket_id = ? AND title_id = ? ORDER BY id', [id, titleId])
+				: db.all('SELECT * FROM purchases WHERE ticket_id = ? ORDER BY id', [id]);
+		},
+
+		/** The oldest record with this ticket ID. Common tickets can have many: see listByTicketId / findForTicket. */
 		findByTicketId(ticketId) {
 			const id = normalizeTicketId(ticketId);
 
-			return id ? db.get('SELECT * FROM purchases WHERE ticket_id = ?', [id]) : undefined;
+			return id ? db.get('SELECT * FROM purchases WHERE ticket_id = ? ORDER BY id LIMIT 1', [id]) : undefined;
+		},
+
+		/**
+		 * The record of a library ticket. Personal: its only record. Common: the record of the
+		 * given device (or, without a device, an unassigned one).
+		 */
+		findForTicket(ticket, deviceRef = null) {
+			if (ticket.kind === 'personal') {
+				const rows = service.listByTicketId(ticket.ticket_id, ticket.title_id);
+
+				return rows.find(row => row.ticket_ref === ticket.id) || rows.find(row => !row.ticket_ref) || rows[0];
+			}
+
+			return db.all('SELECT * FROM purchases WHERE platform = ? AND title_id = ? AND device_ref IS ? ORDER BY status = \'active\' DESC, id', [
+				ticket.platform, ticket.title_id, deviceRef || null
+			]).find(row => {
+				const file = service.ticketForRecord(row);
+
+				return file && file.kind === 'common';
+			});
+		},
+
+		/**
+		 * The library file served for a record: the linked file, else a personal ticket with the
+		 * record's ID and title (this device's console first), else the title's common ticket.
+		 */
+		ticketForRecord(purchase, device = null) {
+			const { tickets } = app.services;
+			const linked = purchase.ticket_ref ? tickets.get(purchase.ticket_ref) : null;
+
+			if (linked && linked.title_id === purchase.title_id && (linked.kind === 'common' || linked.ticket_id === purchase.ticket_id)) {
+				return linked;
+			}
+
+			const consoleId = device && device.console_id;
+			const personal = tickets.findByTicketId(purchase.ticket_id, purchase.title_id).filter(ticket => ticket.kind === 'personal');
+
+			return personal.find(ticket => consoleId && ticket.console_id === consoleId) || personal[0]
+				|| tickets.findCommon(purchase.platform || platformForTitleId(purchase.title_id), purchase.title_id) || null;
+		},
+
+		/** The next ticket number for a record of a common ticket (never reused, never a personal ticket's ID). */
+		nextTicketNumber() {
+			let { value } = db.get('SELECT value FROM purchase_counter WHERE id = 1');
+
+			do {
+				value++;
+			} while (db.get('SELECT 1 AS found FROM purchases WHERE ticket_id = ? UNION SELECT 1 FROM tickets WHERE ticket_id = ?', [String(value), String(value)]));
+
+			db.run('UPDATE purchase_counter SET value = ? WHERE id = 1', [value]);
+
+			return String(value);
+		},
+
+		/**
+		 * The record that stops this ticket + device combination from being recorded, or null.
+		 *  - a personal ticket has exactly one record;
+		 *  - a common ticket: one record per device and title;
+		 *  - without a ticket file the kind is unknown: one record per ticket ID and title.
+		 */
+		conflictFor({ ticket_id: ticketId, title_id: titleId, device_ref: deviceRef, ticket = null }, excludeId = null) {
+			const other = row => row && row.id !== excludeId;
+
+			if (ticket && ticket.kind === 'common') {
+				const numbered = ticketId && ticketId !== ticket.ticket_id ? service.listByTicketId(ticketId).find(other) : null;
+				const own = deviceRef ? service.findForTicket(ticket, deviceRef) : null;
+
+				return numbered || (other(own) ? own : null);
+			}
+
+			return service.listByTicketId(ticketId, titleId).find(other) || null;
+		},
+
+		conflictMessage(purchase, ticket = null) {
+			const subject = ticket && ticket.kind === 'personal'
+				? `Personal ticket ${purchase.ticket_id} already has its purchase record`
+				: `A purchase record for ticket ${purchase.ticket_id} already exists`;
+
+			return ticket && ticket.kind === 'common' && purchase.title_id === ticket.title_id
+				? `A purchase record for title ${purchase.title_id} already exists on this device (#${purchase.id}, ticket ${purchase.ticket_id})`
+				: `${subject} (#${purchase.id})`;
 		},
 
 		/** Active purchase records owned by a device, oldest first. */
@@ -90,64 +210,123 @@ function create(app) {
 				ORDER BY purchased_at, id`, [device.id]);
 		},
 
+		/**
+		 * Active records of a device, one per ticket ID, in purchase order. A console holds one ticket
+		 * per ID; when titles share an ID the newest record is used.
+		 */
+		inventoryForDevice(device) {
+			const byTicketId = new Map();
+
+			for (const row of service.listForDevice(device)) {
+				byTicketId.delete(row.ticket_id);
+				byTicketId.set(row.ticket_id, row);
+			}
+
+			return [...byTicketId.values()];
+		},
+
 		/** TIV strings for a device's active purchases. */
 		tivsForDevice(device) {
-			return service.listForDevice(device).map(tivOf);
+			return service.inventoryForDevice(device).map(tivOf);
+		},
+
+		/** Active records of the same device with the same ticket ID but another title (only one can be delivered). */
+		sharedTicketIdRecords(purchase) {
+			return purchase && purchase.device_ref && purchase.status === 'active'
+				? db.all('SELECT * FROM purchases WHERE device_ref = ? AND ticket_id = ? AND title_id <> ? AND status = \'active\' ORDER BY id', [
+					purchase.device_ref, purchase.ticket_id, purchase.title_id
+				])
+				: [];
 		},
 
 		/**
 		 * Find the ticket bytes to serve for a ticket ID requested by a device.
-		 * Returns { ticket, purchase, reason } where ticket is a tickets row (or null)
-		 * and reason explains a refusal ('unknown', 'revoked', 'other-device', 'no-ticket-file').
+		 * Returns { ticket, purchase, reason } where ticket is a tickets row (or null) and reason
+		 * explains a refusal: 'unknown', 'revoked', 'deleted', 'other-device', 'no-ticket-file',
+		 * 'no-record' (a personal ticket without a purchase record) or 'ambiguous' (several titles
+		 * share the ID and no record says which one the console owns).
 		 */
 		resolveTicket(device, ticketId) {
 			const id = normalizeTicketId(ticketId);
+			const refuse = (reason, purchase = null) => ({ ticket: null, purchase, reason });
 
 			if (!id) {
-				return { ticket: null, purchase: null, reason: 'unknown' };
+				return refuse('unknown');
 			}
 
-			const purchase = db.get('SELECT * FROM purchases WHERE ticket_id = ?', [id]);
-
-			if (purchase) {
-				if (purchase.status !== 'active') {
-					return { ticket: null, purchase, reason: purchase.status };
-				}
-
-				if (device && purchase.device_ref && purchase.device_ref !== device.id && !settings.get('ecs.serveOtherDevicesTickets')) {
-					return { ticket: null, purchase, reason: 'other-device' };
-				}
-
-				let ticket = purchase.ticket_ref ? app.services.tickets.get(purchase.ticket_ref) : null;
+			// Every device record is of the device's platform; other records must match it
+			const rows = service.listByTicketId(id).filter(row => !device || row.platform === device.platform || row.device_ref === device.id);
+			const serve = purchase => {
+				const ticket = service.ticketForRecord(purchase, device);
 
 				if (!ticket) {
-					[ticket] = app.services.tickets.findByTicketId(id);
+					return refuse('no-ticket-file', purchase);
 				}
 
-				if (!ticket) {
-					return { ticket: null, purchase, reason: 'no-ticket-file' };
+				return service.isForeignPersonalTicket(device, ticket) ? refuse('other-device', purchase) : { ticket, purchase, reason: null };
+			};
+
+			// 1. The device's own records decide. The same record the TIV list advertises: the newest active one.
+			if (device) {
+				const own = db.get(`SELECT * FROM purchases WHERE device_ref = ? AND ticket_id = ? AND status = 'active'
+					ORDER BY purchased_at DESC, id DESC LIMIT 1`, [device.id, id]);
+
+				if (own) {
+					return serve(own);
 				}
 
-				if (service.isForeignPersonalTicket(device, ticket)) {
-					return { ticket: null, purchase, reason: 'other-device' };
-				}
+				const inactive = rows.find(row => row.device_ref === device.id);
 
-				return { ticket, purchase, reason: null };
-			}
-
-			if (settings.get('ecs.serveUnrecordedTickets')) {
-				const [ticket] = app.services.tickets.findByTicketId(id);
-
-				if (ticket && service.isForeignPersonalTicket(device, ticket)) {
-					return { ticket: null, purchase: null, reason: 'other-device' };
-				}
-
-				if (ticket) {
-					return { ticket, purchase: null, reason: null };
+				if (inactive) {
+					return refuse(inactive.status, inactive);
 				}
 			}
 
-			return { ticket: null, purchase: null, reason: 'unknown' };
+			// 2. Records without an owner (and, for lookups without a device, any record)
+			const open = rows.filter(row => !device || !row.device_ref);
+			const active = open.filter(row => row.status === 'active');
+
+			if (device && new Set(active.map(row => row.title_id)).size > 1) {
+				return refuse('ambiguous');
+			}
+
+			if (active.length) {
+				return serve(active[0]);
+			}
+
+			const isCommon = row => {
+				const ticket = service.ticketForRecord(row, device);
+
+				return Boolean(ticket && ticket.kind === 'common');
+			};
+			// An inactive record blocks its own personal ticket, but not a common ticket other consoles may have
+			const blocked = open.find(row => !isCommon(row));
+
+			if (blocked) {
+				return refuse(blocked.status, blocked);
+			}
+
+			// 3. Records of other devices. A common ticket is not tied to them.
+			const foreign = device ? rows.filter(row => row.device_ref && row.device_ref !== device.id && !isCommon(row)) : [];
+
+			if (foreign.length) {
+				const usable = settings.get('ecs.serveOtherDevicesTickets') && foreign.find(row => row.status === 'active');
+
+				return usable ? serve(usable) : refuse(settings.get('ecs.serveOtherDevicesTickets') ? foreign[0].status : 'other-device', foreign[0]);
+			}
+
+			// 4. No record: only common tickets
+			const samePlatform = ticket => !device || ticket.platform === device.platform;
+			const library = app.services.tickets.findByTicketId(id).filter(samePlatform);
+			const common = library.filter(ticket => ticket.kind === 'common');
+
+			if (common.length && settings.get('ecs.serveUnrecordedTickets')) {
+				return new Set(common.map(ticket => ticket.title_id)).size > 1
+					? refuse('ambiguous')
+					: { ticket: common[0], purchase: null, reason: null };
+			}
+
+			return refuse(library.some(ticket => ticket.kind === 'personal') ? 'no-record' : 'unknown');
 		},
 
 		/**
@@ -179,12 +358,17 @@ function create(app) {
 		 * Create a purchase record.
 		 * values: { platform, ticket_id, title_id, tiv_version, device_ref, ticket_ref, item_id, transaction_id,
 		 *           price_amount, currency, license_kind, limits, status, purchased_at, source, notes }
+		 * For a title with a common ticket, ticket_id may be left out: the record gets
+		 * the ID inside the file (or the next number, see ecs.numberCommonTicketRecords).
 		 */
 		create(values) {
-			const ticketId = normalizeTicketId(values.ticket_id);
+			let ticketId = normalizeTicketId(values.ticket_id);
 			const titleId = normalizeTitleId(values.title_id);
+			const linked = values.ticket_ref ? app.services.tickets.get(values.ticket_ref) : null;
+			const known = linked || (titleId ? service.ticketForRecord({ ticket_id: ticketId || '0', title_id: titleId, platform: values.platform }) : null);
+			const fromCommon = Boolean(known && known.kind === 'common');
 
-			if (!ticketId) {
+			if (!ticketId && !(fromCommon && !values.ticket_id)) {
 				throw new Error('ticket_id must be a 64-bit decimal or 16-digit hex number');
 			}
 
@@ -204,6 +388,24 @@ function create(app) {
 				throw new Error(`status must be one of ${STATUSES.join(', ')}`);
 			}
 
+			if (linked && (linked.title_id !== titleId || (!fromCommon && linked.ticket_id !== ticketId))) {
+				throw new Error(`Ticket file #${linked.id} is ticket ${linked.ticket_id} for title ${linked.title_id}, not ticket ${ticketId} for title ${titleId}`);
+			}
+
+			if (fromCommon && !ticketId) {
+				ticketId = known.ticket_id;
+			}
+
+			const clash = service.conflictFor({ ticket_id: ticketId, title_id: titleId, device_ref: values.device_ref || null, ticket: known });
+
+			if (clash) {
+				throw new PurchaseConflictError(service.conflictMessage(clash, known), clash);
+			}
+
+			if (fromCommon && settings.get('ecs.numberCommonTicketRecords') && (!ticketId || ticketId === known.ticket_id)) {
+				ticketId = service.nextTicketNumber();
+			}
+
 			const now = Date.now();
 			const limits = values.limits === undefined || values.limits === null ? null
 				: (typeof values.limits === 'string' ? values.limits : JSON.stringify(values.limits));
@@ -217,7 +419,7 @@ function create(app) {
 				tiv_version: Number(values.tiv_version) || 0,
 				title_id: titleId,
 				device_ref: values.device_ref || null,
-				ticket_ref: values.ticket_ref || null,
+				ticket_ref: values.ticket_ref || (fromCommon ? known.id : null),
 				item_id: values.item_id === undefined ? null : values.item_id,
 				transaction_id: values.transaction_id || newTransactionId(),
 				price_amount: values.price_amount === undefined || values.price_amount === null ? null : String(values.price_amount),
@@ -237,11 +439,12 @@ function create(app) {
 
 		/**
 		 * Create (or link) the purchase record for a library ticket.
-		 * Personal tickets are assigned to the device whose console ID matches.
+		 * Personal: the ticket's only record, assigned to the device whose console ID matches.
+		 * Common: a new record for device_ref, with the ticket as its template.
 		 * Returns { purchase, created }.
 		 */
-		createFromTicket(ticket, { device_ref, source = 'ticket-import' } = {}) {
-			const existing = db.get('SELECT * FROM purchases WHERE ticket_id = ?', [ticket.ticket_id]);
+		createFromTicket(ticket, { device_ref, source = 'ticket-import', ...values } = {}) {
+			const existing = service.findForTicket(ticket, device_ref);
 
 			if (existing) {
 				if (!existing.ticket_ref) {
@@ -259,8 +462,9 @@ function create(app) {
 			}
 
 			const purchase = service.create({
+				...values,
 				platform: ticket.platform,
-				ticket_id: ticket.ticket_id,
+				ticket_id: ticket.kind === 'common' ? null : ticket.ticket_id,
 				title_id: ticket.title_id,
 				device_ref: deviceRef,
 				ticket_ref: ticket.id,
@@ -270,13 +474,97 @@ function create(app) {
 			return { purchase, created: true };
 		},
 
-		/** Called after a ticket is added to the library (respects ecs.autoCreatePurchases). */
-		onTicketImported(ticket) {
+		/**
+		 * Give devices their own record of a common ticket. A device that already has one keeps it
+		 * (a revoked or deleted one becomes active again).
+		 * Returns { created, reactivated, existing, skipped, records: [rows] }: skipped are devices of
+		 * the other platform.
+		 */
+		issue(ticket, devices, { source = 'issued', notes } = {}) {
+			if (ticket.kind !== 'common') {
+				throw new Error(`Ticket ${ticket.ticket_id} is a personal ticket: it has one record and cannot be issued to other consoles`);
+			}
+
+			return db.transaction(() => {
+				const result = { created: 0, reactivated: 0, existing: 0, skipped: 0, records: [] };
+
+				for (const device of devices) {
+					if (device.platform !== ticket.platform) {
+						result.skipped++;
+						continue;
+					}
+
+					const outcome = service.createFromTicket(ticket, { device_ref: device.id, source, notes });
+					let { purchase } = outcome;
+
+					if (outcome.created) {
+						result.created++;
+					} else if (purchase.status !== 'active') {
+						db.run('UPDATE purchases SET status = \'active\', updated_at = ? WHERE id = ?', [Date.now(), purchase.id]);
+						purchase = service.get(purchase.id);
+						result.reactivated++;
+					} else {
+						result.existing++;
+					}
+
+					result.records.push(purchase);
+				}
+
+				return result;
+			});
+		},
+
+		/**
+		 * Move every record of one device to another (system transfer). Where the target already has a
+		 * record of the same ticket, it keeps its own and the source's is retired.
+		 * Returns the number of records the target gained.
+		 */
+		transferRecords(fromRef, toRef) {
+			return db.transaction(() => {
+				const now = Date.now();
+				let moved = 0;
+
+				for (const row of db.all('SELECT * FROM purchases WHERE device_ref = ? ORDER BY id', [fromRef])) {
+					const file = service.ticketForRecord(row);
+					const own = file && file.kind === 'common'
+						? service.findForTicket(file, toRef)
+						: db.get('SELECT * FROM purchases WHERE device_ref = ? AND ticket_id = ? AND title_id = ?', [toRef, row.ticket_id, row.title_id]);
+
+					if (!own) {
+						db.run('UPDATE purchases SET device_ref = ?, updated_at = ? WHERE id = ?', [toRef, now, row.id]);
+						moved++;
+						continue;
+					}
+
+					if (row.status === 'active' && own.status !== 'active') {
+						db.run('UPDATE purchases SET status = \'active\', updated_at = ? WHERE id = ?', [now, own.id]);
+						moved++;
+					}
+
+					db.run('UPDATE purchases SET device_ref = NULL, status = \'deleted\', updated_at = ? WHERE id = ?', [now, row.id]);
+				}
+
+				return moved;
+			});
+		},
+
+		/**
+		 * The record of a ticket that was just added to the library: { purchase, created }, or null when
+		 * it gets none (common tickets, or ecs.autoCreatePurchases is off).
+		 */
+		recordImportedTicket(ticket) {
 			if (ticket.kind !== 'personal' || !settings.get('ecs.autoCreatePurchases')) {
 				return null;
 			}
 
-			return service.createFromTicket(ticket).purchase;
+			return service.createFromTicket(ticket);
+		},
+
+		/** Called after a ticket is added to the library. Returns its purchase record or null. */
+		onTicketImported(ticket) {
+			const outcome = service.recordImportedTicket(ticket);
+
+			return outcome && outcome.purchase;
 		},
 
 		/**
@@ -318,6 +606,7 @@ function create(app) {
 
 module.exports = {
 	create,
+	PurchaseConflictError,
 	normalizeTicketId,
 	tivOf
 };

@@ -51,9 +51,14 @@ function create(app) {
 			return db.get('SELECT * FROM tickets WHERE id = ?', [id]);
 		},
 
-		/** All library tickets with this ticket ID (normally zero or one). */
-		findByTicketId(ticketId) {
-			return db.all('SELECT * FROM tickets WHERE ticket_id = ? ORDER BY id', [String(ticketId)]);
+		/**
+		 * All library tickets with this ticket ID, optionally for one title. IDs are not unique:
+		 * common tickets of different titles can carry the same one (e.g. 0).
+		 */
+		findByTicketId(ticketId, titleId = null) {
+			return titleId
+				? db.all('SELECT * FROM tickets WHERE ticket_id = ? AND title_id = ? ORDER BY id', [String(ticketId), titleId])
+				: db.all('SELECT * FROM tickets WHERE ticket_id = ? ORDER BY id', [String(ticketId)]);
 		},
 
 		/** The common (console ID 0) ticket for a title, newest first. */
@@ -151,11 +156,10 @@ function create(app) {
 					}
 
 					const purchases = app.services.purchases;
-					const hadPurchase = Boolean(purchases && purchases.findByTicketId(info.ticketId));
 					const { ticket, created } = service.importTicket(piece.data, { platform: platform || undefined, source, notes });
-					const purchase = purchases ? purchases.onTicketImported(ticket) : null;
+					const record = purchases ? purchases.recordImportedTicket(ticket) : null;
 
-					results.push({ offset: piece.offset, ticket, created, purchase, purchaseCreated: Boolean(purchase && !hadPurchase), error: null });
+					results.push({ offset: piece.offset, ticket, created, purchase: record ? record.purchase : null, purchaseCreated: Boolean(record && record.created), error: null });
 				} catch (error) {
 					results.push({ offset: piece.offset, ticket: null, created: false, purchase: null, purchaseCreated: false, error: error.message });
 				}

@@ -6,7 +6,7 @@ import {
 	api, h, mount, pageHeader, section, table, button, badge, formDialog, confirmDialog, toast, act, fmt, mono,
 	platformBadge, PLATFORM_OPTIONS, searchBox, pager, upload, download, definitionList, loading, errorBox, modal, emptyState
 } from '../lib.js';
-import { editPurchase } from './purchases.js';
+import { editPurchase, issueCommonTickets } from './purchases.js';
 
 const PAGE_SIZE = 50;
 const MAX_FILE_SIZE = 1024 * 1024;
@@ -70,8 +70,12 @@ function purchaseCell(ticket) {
 
 	if (!purchase) {
 		return ticket.kind === 'personal'
-			? h('span', { title: 'No purchase record: consoles only get this ticket if ECS serves unrecorded tickets (Settings)' }, badge('No record', 'warn'))
-			: h('span', { class: 'muted' }, '—');
+			? h('span', { title: 'Personal tickets are only served through their purchase record' }, badge('No record', 'warn'))
+			: h('span', { class: 'muted', title: 'Common tickets work without records; issue one per console to list it as owned' }, '—');
+	}
+
+	if (ticket.kind === 'common' && ticket.purchase_count > 1) {
+		return h('a', { href: `#/purchases?title_id=${ticket.title_id}` }, `${fmt.number(ticket.purchase_count)} records`);
 	}
 
 	return [
@@ -329,7 +333,7 @@ export default {
 			});
 
 			return section('Add tickets',
-				h('p', { class: 'muted' }, 'Personal tickets (dumped from your own consoles) get a purchase record automatically and are assigned to the console they were issued to. Certificates appended to a file (as in cetk) are not stored with the ticket; the chain below is sent instead.'),
+				h('p', { class: 'muted' }, 'Personal tickets (dumped from your own consoles) get a purchase record automatically and are assigned to the console they were issued to. Common tickets can be issued to any number of consoles, one record each. Certificates appended to a file (as in cetk) are not stored with the ticket; the chain below is sent instead.'),
 				h('div', { class: 'toolbar' },
 					h('label', { style: { display: 'inline-flex', alignItems: 'center', gap: '6px' } }, 'Platform',
 						selectBox([{ value: '', label: 'Detect from the title ID' }, ...PLATFORM_OPTIONS], state.uploadPlatform, value => {
@@ -478,7 +482,7 @@ export default {
 				{ key: 'ticket_ref', label: 'File', render: purchase => purchase.ticket_ref === ticket.id ? 'Linked to this file' : purchase.ticket_ref ? `Linked to file #${purchase.ticket_ref}` : 'Matched by ticket ID' }
 			], ticket.purchases) : emptyState(ticket.kind === 'personal'
 				? 'No purchase record. Create one so the console sees this ticket in its ticket list.'
-				: 'Common tickets are served by NUS / the CDN and need no purchase record.');
+				: 'No records yet. A common ticket works on any console: issue a record to each console that should own the title.');
 
 			dialog = modal({
 				title: `Ticket ${ticket.ticket_id}`,
@@ -519,7 +523,14 @@ export default {
 						close();
 						await editNotes(ticket);
 					} },
-					!ticket.purchases.length ? { label: 'Create purchase record', onClick: async close => {
+					ticket.kind === 'common' ? { label: 'Issue to consoles…', onClick: async close => {
+						close();
+
+						if (await issueCommonTickets({ ticket_refs: [ticket.id], label: `Ticket ${ticket.ticket_id} for ${ticket.title_name || ticket.title_id}` })) {
+							await Promise.all([loadStats(), loadTickets()]);
+						}
+					} } : null,
+					ticket.kind === 'personal' && !ticket.purchases.length ? { label: 'Create purchase record', onClick: async close => {
 						close();
 						const saved = await editPurchase(null, {
 							ticket_id: ticket.ticket_id,

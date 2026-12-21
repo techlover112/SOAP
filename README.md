@@ -95,7 +95,13 @@ titles/
 The folder is chosen from the title ID: `title` (`00050000`/`00040000`), `patch` (`0005000E`/`0004000E`), `aoc` (`0005000C`/`0004000C`), `demo` (`00050002`/`00040002`) and `system` for everything else. Title ID folder names are matched case-insensitively.
 
 # Tickets and known purchases
-Consoles ask ECS for tickets by **ticket ID** (sent as "TIVs": `<ticketId>.<version>`). These IDs are unique per purchase, so the server keeps **purchase records** ("known tickets"). Each record ties a ticket ID to a title, an owning device and the ticket file that is served for it.
+Consoles ask ECS for tickets by **ticket ID** (sent as "TIVs": `<ticketId>.<version>`). The server keeps **purchase records** ("known tickets"). Each record ties a ticket ID to a title, an owning device and the ticket file that is served for it.
+
+- A **personal ticket** has exactly one record, and is only served through it.
+- A **common ticket** (console ID 0) is a template for any number of records, one per console. Create them with **Issue common tickets…**, with **Add record** (title ID and device are enough), or let a console buy the title (`AccountPurchaseTitle` / `DownloadExpressETicket`).
+- Every record of a common ticket uses the ticket ID inside the file, so what ECS advertises matches what the console installs. The Wii U compares the two and deletes installed tickets the list lacks. Ticket files are never edited: that would break their signature.
+- Common tickets of several titles can carry the same ID (e.g. 0). ECS asks by ID only, so one console can be sent just one of them (the newest record); the others are marked **Shared ticket ID**.
+- **Experimental, off by default:** the setting `ecs.numberCommonTicketRecords` numbers new records of common tickets 1, 2, 3... instead. The advertised ID then differs from the one in the file, so the console may request the ticket again or delete it. Try it only on a console whose tickets you have backed up.
 
 - Upload tickets on the **Ticket library** page: personal tickets dumped from your own consoles, and `cetk` common tickets. Files in `titles/` are imported at startup.
 - **Combined ticket files** work too: a file holding many tickets back to back, such as the Wii U ticket store (`/vol/slc/sys/rights/ticket/apps/<xxxx>/<xxxxxxxx>.tik`) that NUSspli reads and writes. Every ticket inside is imported (Wii U or 3DS detected per ticket). **Import a folder…** takes a whole dumped ticket store or NUSspli package folder at once.
@@ -118,7 +124,7 @@ By default it uses the plain-HTTP CDN hosts (`ccs.cdn.*`, `nus.cdn.*`), like NUS
 It does not use title keys and does not create tickets. Titles that need a purchased ticket can only be installed by a console whose own ticket is in the ticket library.
 
 # Pushmore (Wii U automatic delivery)
-The **Pushmore** page manages delivery-task lists. Each list has a **list ID** and a **revision**. Publishing stores an immutable snapshot at a new revision, and consoles are told about it through a 24-byte revision record:
+The **Pushmore** page manages delivery-task lists. Title and task types are chosen by meaning (e.g. update, push delivery), and pasted status files are decoded. Each list has a **list ID** and a **revision**. Publishing stores an immutable snapshot at a new revision, and consoles are told about it through a 24-byte revision record:
 
 | Route | Host (firmware default) | Answer |
 | --- | --- | --- |

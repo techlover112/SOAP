@@ -5,8 +5,8 @@
 // How they are written on the wire is the ecs.amountFormat setting.
 //
 // The purchase flow (AccountPurchaseTitle / DownloadExpressETicket) never
-// creates tickets: it only hands out a personal ticket the operator already
-// put in the ticket library for that console.
+// creates tickets: it only hands out a ticket the operator already put in the
+// ticket library, a personal ticket of that console or a common ticket.
 //
 // Cross-area contract (see the implementation brief):
 //   checkECard(platform, ecardId, device) -> { found, usable, attributes: [{ Name, Value }], ecard }
@@ -948,23 +948,26 @@ function create(app) {
 
 		/**
 		 * The library ticket a device may receive for a title: a personal ticket whose console ID is
-		 * the device's, whose purchase record is unassigned or already the device's.
+		 * the device's, whose purchase record is unassigned or already the device's; else a common
+		 * ticket of the title, which serves as the template for a new record of this device.
+		 * purchase is the record to reuse (null: create one).
 		 * Returns { ticket, purchase, owned } or { ticket: null, reason }.
 		 */
 		findPurchasableTicket(device, titleId) {
 			const id = normalizeTitleId(titleId);
 
-			if (!device || !device.console_id || !id) {
+			if (!device || !id) {
 				return { ticket: null, reason: 'no-ticket' };
 			}
 
-			const tickets = db.all(`SELECT * FROM tickets WHERE platform = ? AND title_id = ? AND kind = 'personal' AND console_id = ?
-				ORDER BY COALESCE(title_version, 0) DESC, id DESC`, [device.platform, id, device.console_id]);
+			const tickets = db.all(`SELECT * FROM tickets WHERE platform = ? AND title_id = ?
+				AND (kind = 'common' OR (kind = 'personal' AND console_id = ?))
+				ORDER BY kind = 'personal' DESC, COALESCE(title_version, 0) DESC, id DESC`, [device.platform, id, device.console_id || null]);
 			const candidates = [];
 			let reason = 'no-ticket';
 
 			for (const ticket of tickets) {
-				const purchase = app.services.purchases.findByTicketId(ticket.ticket_id) || null;
+				const purchase = app.services.purchases.findForTicket(ticket, device.id) || null;
 
 				if (purchase && purchase.device_ref && purchase.device_ref !== device.id) {
 					reason = 'other-device';
@@ -976,17 +979,18 @@ function create(app) {
 					continue;
 				}
 
-				// Preference: owned and active > owned but deleted > unassigned record > no record
+				// Preference: owned and active > owned but deleted > unassigned record > no record > common ticket as template
 				const owned = Boolean(purchase && purchase.device_ref === device.id);
-				const rank = owned ? (purchase.status === 'active' ? 0 : 1) : (purchase ? 2 : 3);
+				const rank = owned ? (purchase.status === 'active' ? 0 : 1) : (ticket.kind === 'common' ? 4 : (purchase ? 2 : 3));
 				candidates.push({ ticket, purchase, owned, rank });
 			}
 
-			if (!candidates.length) {
+			candidates.sort((a, b) => a.rank - b.rank);
+
+			// A revoked record means this console may not have the title: do not hand it out through another common ticket
+			if (!candidates.length || (reason === 'revoked' && candidates[0].rank === 4)) {
 				return { ticket: null, reason };
 			}
-
-			candidates.sort((a, b) => a.rank - b.rank);
 
 			return candidates[0];
 		},

@@ -24,6 +24,49 @@ const SOURCE_LABEL = {
 const ROUTE_KIND = { revision: 'info', device: 'ok', country: 'ok', other: 'muted' };
 const DUMMY_KEYS = ['execMode', 'initialState', 'idbePath', 'installTitlePath', 'totalDownloadSize', 'totalInstallSize', 'downloadDuration', 'installDuration', 'intentionalErrorDuration'];
 
+// titleType / taskType definitions (GET pushmore/types), loaded before the page renders
+let types = { title_types: [], task_types: [], status_conditions: [], results: [] };
+
+function typeName(list, value) {
+	const known = list.find(entry => entry.value === value);
+
+	return `${value}: ${known ? known.label : 'no known meaning'}${known && !known.verified && known.label !== 'Unknown' ? ' (inferred)' : ''}`;
+}
+
+function typeCell(list, value) {
+	const known = list.find(entry => entry.value === value);
+
+	return h('span', { title: known ? known.description : 'No known meaning' }, typeName(list, value));
+}
+
+/** Select options: the documented values, plus the current value when it is another one. */
+function typeOptions(list, current) {
+	const values = list.map(entry => entry.value);
+
+	if (current !== undefined && current !== null && !values.includes(current)) {
+		values.push(current);
+	}
+
+	return [...values.map(value => ({ value, label: typeName(list, value) })), { value: 'other', label: 'Other value (0-255)…' }];
+}
+
+function typeHelp(list) {
+	return list.map(entry => `${entry.value} = ${entry.description}`).join(' ');
+}
+
+/** The value chosen in a type select, or the number typed next to it. */
+function typeValue(choice, other) {
+	if (choice !== 'other') {
+		return Number(choice);
+	}
+
+	if (other === null || other === undefined || !Number.isInteger(other) || other < 0 || other > 255) {
+		throw new Error('Enter the other type value (0-255)');
+	}
+
+	return other;
+}
+
 // ---- Small helpers ----------------------------------------------------------------------
 
 function idTile(label, value, sub, kind = '') {
@@ -281,9 +324,13 @@ function openTitlePicker(list, existingTitleIds, onDone) {
 			{ value: 'zero', label: '0 (as in the spec\'s fixtures)' },
 			{ value: 'catalog', label: 'Version from the title database' }
 		] },
-		{ name: 'title_type', label: 'Title type (0-255)', type: 'number', min: 0, max: 255, step: 1, value: 0 },
-		{ name: 'task_type', label: 'Task type (0-255)', type: 'number', min: 0, max: 255, step: 1, value: 0 },
-		{ name: 'category_types', label: 'Suggest title type from the category (patch = 1, DLC = 2; unverified)', type: 'checkbox', value: false },
+		{ name: 'title_type', label: 'Title type', type: 'select', value: 'category', help: typeHelp(types.title_types), options: [
+			{ value: 'category', label: 'Automatic from the title ID (update 1, DLC 2, others 0)' },
+			...typeOptions(types.title_types)
+		] },
+		{ name: 'title_type_other', label: 'Other title type', type: 'number', min: 0, max: 255, step: 1 },
+		{ name: 'task_type', label: 'Task type', type: 'select', value: 0, help: typeHelp(types.task_types), options: typeOptions(types.task_types) },
+		{ name: 'task_type_other', label: 'Other task type', type: 'number', min: 0, max: 255, step: 1 },
 		{ name: 'manual', label: 'Or paste title IDs (16 hex digits, one per line)', type: 'textarea', rows: 3, placeholder: '000500021012BD01' }
 	]);
 
@@ -343,9 +390,9 @@ function openTitlePicker(list, existingTitleIds, onDone) {
 			const result = await api.post(`pushmore/lists/${list.id}/tasks/bulk`, {
 				titles: [...new Set(titles)],
 				version_mode: values.version_mode,
-				title_type: values.title_type === null ? 0 : values.title_type,
-				task_type: values.task_type === null ? 0 : values.task_type,
-				title_type_mode: values.category_types ? 'category' : 'fixed'
+				title_type: values.title_type === 'category' ? 0 : typeValue(values.title_type, values.title_type_other),
+				task_type: typeValue(values.task_type, values.task_type_other),
+				title_type_mode: values.title_type === 'category' ? 'category' : 'fixed'
 			});
 
 			close();
@@ -395,10 +442,12 @@ function taskFields(task) {
 	return {
 		fields: [
 			{ name: 'title_id', label: 'Title ID (hex)', required: true, mono: true, placeholder: '000500021012BD01', help: task ? `Written in decimal: ${task.title_id_dec}` : 'The XML carries the decimal form; the server converts it.' },
-			{ name: 'task_id', label: 'Task ID', mono: true, placeholder: 'automatic', help: 'Unsigned 64-bit. Keep it stable: NIM matches its per-task state by list ID + task ID.' },
+			{ name: 'task_id', label: 'Task ID', mono: true, placeholder: 'automatic', help: 'Identifies this delivery task: not a title or ticket ID. Unsigned 64-bit. Use a new one to retry a failed task, else keep it stable: NIM matches its per-task state by list ID + task ID.' },
 			{ name: 'title_version', label: 'Title version', type: 'number', step: 1, min: -2147483648, max: 2147483647, help: 'Signed 32-bit.' },
-			{ name: 'title_type', label: 'Title type', type: 'number', step: 1, min: 0, max: 255, help: '0-255. Type 1 expects a patch title ID; type 2 has installed-version and add-on checks (static analysis).' },
-			{ name: 'task_type', label: 'Task type', type: 'number', step: 1, min: 0, max: 255, help: '0-255. Type 3 is gated by a console setting.' },
+			{ name: 'title_type', label: 'Title type', type: 'select', options: typeOptions(types.title_types, task && task.title_type), help: typeHelp(types.title_types) },
+			{ name: 'title_type_other', label: 'Other title type', type: 'number', step: 1, min: 0, max: 255, help: 'Only for "Other value".' },
+			{ name: 'task_type', label: 'Task type', type: 'select', options: typeOptions(types.task_types, task && task.task_type), help: typeHelp(types.task_types) },
+			{ name: 'task_type_other', label: 'Other task type', type: 'number', step: 1, min: 0, max: 255, help: 'Only for "Other value".' },
 			{ name: 'is_dummy', label: 'isDummy', type: 'checkbox' },
 			{ name: 'enabled', label: 'Enabled (disabled tasks are left out when publishing)', type: 'checkbox' },
 			{ name: 'account_type', label: '<account> type', type: 'select', options: [{ value: '', label: 'omit <account>' }, { value: 'none', label: 'none (0)' }, { value: 'network', label: 'network (1)' }, { value: 'device', label: 'device (2)' }] },
@@ -453,8 +502,8 @@ function taskPayload(values) {
 		title_id: values.title_id,
 		task_id: values.task_id === '' ? null : values.task_id,
 		title_version: values.title_version === null ? 0 : values.title_version,
-		title_type: values.title_type === null ? 0 : values.title_type,
-		task_type: values.task_type === null ? 0 : values.task_type,
+		title_type: typeValue(values.title_type, values.title_type_other),
+		task_type: typeValue(values.task_type, values.task_type_other),
 		is_dummy: values.is_dummy,
 		enabled: values.enabled,
 		account: values.account_type ? { type: values.account_type, id: values.account_id || '0' } : null,
@@ -692,8 +741,8 @@ async function renderListEditor(root, id, route) {
 					h('span', row.title_name || h('span', { class: 'muted' }, 'not in the title database'), ' ', badge(row.title_category || '?', 'info')),
 					h('span', { class: 'ids' }, `${row.title_id} · ${row.title_id_dec}`)) },
 				{ key: 'title_version', label: 'Version', render: row => [String(row.title_version), row.catalog_version !== null && row.catalog_version !== row.title_version ? h('span', { class: 'muted' }, ` (db v${row.catalog_version})`) : null] },
-				{ key: 'title_type', label: 'Title type', render: row => String(row.title_type) },
-				{ key: 'task_type', label: 'Task type', render: row => String(row.task_type) },
+				{ key: 'title_type', label: 'Title type', render: row => typeCell(types.title_types, row.title_type) },
+				{ key: 'task_type', label: 'Task type', render: row => typeCell(types.task_types, row.task_type) },
 				{ key: 'is_dummy', label: 'Dummy', render: row => (row.is_dummy ? badge('dummy', 'warn') : 'no') },
 				{ key: 'extras', label: 'Optional', render: row => [
 					row.account ? [badge(`account ${row.account.type}/${row.account.id}`, 'muted'), ' '] : null,
@@ -1243,9 +1292,12 @@ async function renderTrials(panel) {
 						{ key: 'task_id', label: 'Task ID', render: row => mono(row.task_id) },
 						{ key: 'title_id', label: 'Title ID', render: row => hex16(row.title_id) },
 						{ key: 'title_version', label: 'Version' },
-						{ key: 'title_type', label: 'Title type' },
-						{ key: 'task_type', label: 'Task type' },
-						{ key: 'status', label: 'Status (condition / result / errorCode)', render: row => (row.status ? `${row.status.condition} / ${row.status.result} / ${row.status.errorCode}` : '—') }
+						{ key: 'title_type', label: 'Title type', render: row => typeCell(types.title_types, row.title_type) },
+						{ key: 'task_type', label: 'Task type', render: row => typeCell(types.task_types, row.task_type) },
+						{ key: 'status', label: 'Status (condition / result / errorCode)', render: row => (row.status ? [
+							h('div', `${row.status.condition} / ${row.status.result} / ${row.status.errorCode}`),
+							row.status.decoded && Number(row.status.result) ? h('div', { class: 'muted' }, [row.status.decoded.hex, row.status.decoded.name, row.status.decoded.description].filter(Boolean).join(' · ')) : null
+						] : '—') }
 					], list.tasks, { empty: 'Zero tasks (parsed).' }))));
 		} catch (error) {
 			mount(parseHost, errorBox(error));
@@ -1473,6 +1525,7 @@ export default {
 
 	async render(root, route) {
 		loadStyles('static/pages/pushmore.css');
+		types = await api.get('pushmore/types');
 
 		if (route.path[0] === 'list' && route.path[1]) {
 			return renderListEditor(root, Number(route.path[1]), route);

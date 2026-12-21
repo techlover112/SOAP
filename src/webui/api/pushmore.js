@@ -27,6 +27,7 @@
 //   POST   /pushmore/tools/record { device_list_id, device_revision, country_list_id, country_revision }
 
 const { badRequest, intParam, pagination } = require('../http');
+const { TITLE_TYPES, TASK_TYPES, STATUS_CONDITIONS, RESULTS } = require('../../lib/pushmore-types');
 
 function settingsList(app) {
 	return app.settings.list().filter(entry => entry.key.startsWith('pushmore.'));
@@ -47,6 +48,11 @@ module.exports = function register(router, app) {
 
 	router.get('/pushmore/overview', (request, response) => {
 		response.json(pushmore().overview());
+	});
+
+	// What titleType, taskType and the console's status values mean
+	router.get('/pushmore/types', (request, response) => {
+		response.json({ title_types: TITLE_TYPES, task_types: TASK_TYPES, status_conditions: STATUS_CONDITIONS, results: RESULTS });
 	});
 
 	router.get('/pushmore/settings', (request, response) => {

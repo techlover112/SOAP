@@ -1,7 +1,8 @@
 // Admin API: known tickets / purchase records (see src/services/purchases.js).
 //
 // A purchase record ties a ticket ID (the TIV a console syncs) to a title, an
-// owning device and the library ticket file served for it.
+// owning device and the library ticket file served for it. A personal ticket has
+// one record; a common ticket can have one per device (POST /purchases/issue).
 //
 //   GET    /purchases                      list (filters below) -> { items, total }
 //   GET    /purchases/stats                counters for the page header
@@ -9,6 +10,8 @@
 //   GET    /purchases/export               ?format=json|csv (attachment; takes the list filters)
 //   POST   /purchases/import               { format, data, mode } -> { created, updated, skipped, errors, warnings }
 //   POST   /purchases/bulk                 { ids, action, device_ref } (assign|unassign|revoke|activate|delete)
+//   POST   /purchases/issue                { ticket_refs | titles, devices: [...] | "all", notes } -> a record of each
+//                                          common ticket for each device
 //   POST   /purchases/claim                link library tickets, then give unowned records to devices by console ID
 //   GET    /purchases/unknown              ticket IDs consoles asked for that the server could not serve
 //   DELETE /purchases/unknown              clear that list
@@ -26,11 +29,12 @@
 
 const { HttpError, badRequest, notFound, conflict, optionalString, optionalInt, intParam, pagination, updateRow } = require('../http');
 const { normalizeTitleId, platformForTitleId, isPlatform, getPlatform } = require('../../lib/platforms');
-const { normalizeTicketId, tivOf } = require('../../services/purchases');
+const { normalizeTicketId, tivOf, PurchaseConflictError } = require('../../services/purchases');
 
 const STATUSES = ['active', 'revoked', 'deleted'];
 const BULK_ACTIONS = ['assign', 'unassign', 'revoke', 'activate', 'delete'];
 const MAX_BULK_IDS = 10000;
+const MAX_ISSUED_RECORDS = 50000;
 
 // ECS LicenseKind values known from the 3DS client: PERMANENT, DEMO, TRIAL,
 // RENTAL, SUBSCRIPT, SERVICE (cleaninty types.py, notes §6).
@@ -55,21 +59,27 @@ const IMPORT_FIELDS = [
 const MAX_IMPORT_ROWS = 100000;
 
 // Purchase rows joined with their device, title name and the ticket file that
-// would be served (the linked ticket_ref, else the first library ticket with the
-// same ticket ID: the same rule as purchases.resolveTicket()).
+// would be served (the linked ticket_ref, else the best library ticket with the
+// same ticket ID and title: the same rule as purchases.ticketForRecord()).
+// shared_ticket_id: another active record of the device has this ticket ID for another title.
 // console_id and device_console_id are both the owning device's console ID
 // (console_id is the name other pages use; device_console_id is unambiguous next to ticket_console_id).
 const SELECT_COLUMNS = `p.*,
 	d.device_id AS device_id, d.account_id AS account_id, d.console_id AS console_id, d.console_id AS device_console_id,
 	d.platform AS device_platform, d.status AS device_status,
 	ti.name AS title_name,
-	tk.id AS ticket_file_id, tk.kind AS ticket_kind, tk.console_id AS ticket_console_id, tk.platform AS ticket_platform`;
+	tk.id AS ticket_file_id, tk.kind AS ticket_kind, tk.console_id AS ticket_console_id, tk.platform AS ticket_platform,
+	(p.status = 'active' AND p.device_ref IS NOT NULL AND EXISTS (SELECT 1 FROM purchases o WHERE o.device_ref = p.device_ref
+		AND o.ticket_id = p.ticket_id AND o.title_id <> p.title_id AND o.status = 'active')) AS shared_ticket_id`;
 
 const FROM = `FROM purchases p
 	LEFT JOIN devices d ON d.id = p.device_ref
 	LEFT JOIN titles ti ON ti.platform = p.platform AND ti.title_id = p.title_id
 	LEFT JOIN tickets tk ON tk.id = COALESCE(p.ticket_ref,
-		(SELECT t2.id FROM tickets t2 WHERE t2.ticket_id = p.ticket_id ORDER BY t2.id LIMIT 1))`;
+		(SELECT t2.id FROM tickets t2 WHERE t2.ticket_id = p.ticket_id AND t2.title_id = p.title_id AND t2.kind = 'personal'
+			ORDER BY (t2.console_id IS d.console_id) DESC, t2.id LIMIT 1),
+		(SELECT t3.id FROM tickets t3 WHERE t3.platform = p.platform AND t3.title_id = p.title_id AND t3.kind = 'common'
+			ORDER BY COALESCE(t3.title_version, 0) DESC, t3.id DESC LIMIT 1))`;
 
 // A personal ticket only works on the console it was issued to
 const MISMATCH_SQL = `(tk.kind = 'personal' AND d.console_id IS NOT NULL AND tk.console_id IS NOT NULL
@@ -170,7 +180,8 @@ function decorate(row) {
 		tiv: tivOf(row),
 		limits: parseJson(row.limits),
 		ticket_present: row.ticket_file_id !== null && row.ticket_file_id !== undefined,
-		console_mismatch: mismatch
+		console_mismatch: mismatch,
+		shared_ticket_id: Boolean(row.shared_ticket_id)
 	};
 }
 
@@ -301,8 +312,18 @@ function parseLimits(value) {
 	return normalized.length ? JSON.stringify(normalized) : null;
 }
 
+/** 409 that remembers the record in the way (never sent to the client). */
+function recordConflict(message, purchase) {
+	const error = conflict(message);
+	error.purchase = purchase;
+
+	return error;
+}
+
 /**
  * Validate a purchase body for create (existing = null) or update.
+ * A new record can be described by its ticket ID, by a library file (ticket_ref), or by a title
+ * ID alone when the library has a common ticket of that title.
  * Returns the column values to write (update: only the changed ones).
  */
 function parsePurchaseInput(app, body, existing = null) {
@@ -313,30 +334,10 @@ function parsePurchaseInput(app, body, existing = null) {
 	const { purchases, tickets, devices } = app.services;
 	const values = {};
 
-	// Ticket ID
-	if (body.ticket_id !== undefined || !existing) {
-		const ticketId = normalizeTicketId(body.ticket_id);
-
-		if (!ticketId) {
-			throw badRequest('ticket_id must be a decimal number below 2^64 or 16 hex digits');
-		}
-
-		if (!existing || ticketId !== existing.ticket_id) {
-			const other = purchases.findByTicketId(ticketId);
-
-			if (other) {
-				throw conflict(`A purchase record for ticket ${ticketId} already exists (#${other.id})`);
-			}
-		}
-
-		values.ticket_id = ticketId;
-	}
-
-	const finalTicketId = values.ticket_id || existing.ticket_id;
-	const ticketIdChanged = Boolean(existing && finalTicketId !== existing.ticket_id);
+	const given = key => body[key] !== undefined && body[key] !== null && body[key] !== '';
 
 	// Title ID
-	if (body.title_id !== undefined && body.title_id !== null && body.title_id !== '') {
+	if (given('title_id')) {
 		const titleId = normalizeTitleId(body.title_id);
 
 		if (!titleId) {
@@ -349,7 +350,7 @@ function parsePurchaseInput(app, body, existing = null) {
 	// Platform
 	let requestedPlatform = null;
 
-	if (body.platform !== undefined && body.platform !== null && body.platform !== '') {
+	if (given('platform')) {
 		if (!isPlatform(body.platform)) {
 			throw badRequest('platform must be wup or ctr');
 		}
@@ -357,31 +358,90 @@ function parsePurchaseInput(app, body, existing = null) {
 		requestedPlatform = body.platform;
 	}
 
-	// Ticket file
-	let ticket = existing && existing.ticket_ref && !ticketIdChanged ? tickets.get(existing.ticket_ref) : null;
+	// Ticket file named in the request
+	let chosen = null;
 
-	if (body.ticket_ref !== undefined && body.ticket_ref !== null && body.ticket_ref !== '') {
+	if (given('ticket_ref')) {
 		const ticketRef = optionalInt(body, 'ticket_ref', { min: 1 });
-		ticket = tickets.get(ticketRef);
+		chosen = tickets.get(ticketRef);
 
-		if (!ticket) {
+		if (!chosen) {
 			throw badRequest(`Ticket file #${ticketRef} is not in the ticket library`);
 		}
+	} else if (!existing && !given('ticket_id') && values.title_id) {
+		// Only a title: use its common ticket as the template
+		const platform = requestedPlatform || platformForTitleId(values.title_id);
+		chosen = (platform && tickets.findCommon(platform, values.title_id)) || null;
 
-		if (ticket.ticket_id !== finalTicketId) {
-			throw badRequest(`Ticket file #${ticket.id} is for ticket ID ${ticket.ticket_id}, not ${finalTicketId}`);
+		if (!chosen) {
+			throw badRequest(`ticket_id is required: the ticket library has no common ticket for title ${values.title_id}`);
+		}
+	}
+
+	// Ticket ID
+	let requestedId = null;
+
+	if (given('ticket_id') || (!chosen && (body.ticket_id !== undefined || !existing))) {
+		requestedId = normalizeTicketId(body.ticket_id);
+
+		if (!requestedId) {
+			throw badRequest('ticket_id must be a decimal number below 2^64 or 16 hex digits');
+		}
+	}
+
+	const ticketIdChanged = Boolean(existing && requestedId && requestedId !== existing.ticket_id);
+	let ticket = existing && existing.ticket_ref && !ticketIdChanged ? tickets.get(existing.ticket_ref) : null;
+
+	if (chosen) {
+		if (chosen.kind === 'personal' && requestedId && chosen.ticket_id !== requestedId) {
+			throw badRequest(`Ticket file #${chosen.id} is for ticket ID ${chosen.ticket_id}, not ${requestedId}`);
 		}
 
-		values.ticket_ref = ticket.id;
+		ticket = chosen;
 	} else if (body.ticket_ref === null || body.ticket_ref === '') {
 		ticket = null;
 		values.ticket_ref = null;
 	} else if (!existing || ticketIdChanged) {
-		// Link the library ticket with this ticket ID, preferring the requested platform
-		const candidates = tickets.findByTicketId(finalTicketId);
-		ticket = candidates.find(entry => !requestedPlatform || entry.platform === requestedPlatform) || candidates[0] || null;
-		values.ticket_ref = ticket ? ticket.id : null;
+		// The library file with this ticket ID, else the title's common ticket
+		const titleId = values.title_id || (existing && existing.title_id);
+		const candidates = tickets.findByTicketId(requestedId).filter(entry => !requestedPlatform || entry.platform === requestedPlatform);
+		const matching = titleId ? candidates.filter(entry => entry.title_id === titleId) : candidates;
+
+		if (!titleId && new Set(matching.map(entry => entry.title_id)).size > 1) {
+			throw badRequest(`Several titles in the ticket library have ticket ID ${requestedId}; give the title ID too`);
+		}
+
+		const platform = requestedPlatform || (titleId && platformForTitleId(titleId));
+		ticket = matching[0] || (platform && titleId && tickets.findCommon(platform, titleId)) || candidates[0] || null;
+	} else if (values.title_id && ticket && ticket.kind === 'common' && ticket.title_id !== values.title_id) {
+		// A numbered record moves to another title: use that title's common ticket
+		ticket = tickets.findCommon(ticket.platform, values.title_id) || ticket;
 	}
+
+	if (ticket && (!existing || ticket.id !== existing.ticket_ref)) {
+		values.ticket_ref = ticket.id;
+	}
+
+	if (ticket && ticket.kind === 'common') {
+		// The record carries the ID inside the file, so the console finds the ticket it was told about
+		const numbered = app.settings.get('ecs.numberCommonTicketRecords');
+
+		if (requestedId && requestedId !== ticket.ticket_id && !(existing && requestedId === existing.ticket_id)) {
+			if (!numbered) {
+				throw badRequest(`The common ticket for title ${ticket.title_id} has ticket ID ${ticket.ticket_id}, not ${requestedId}. Leave the ticket ID empty to use it.`);
+			}
+
+			values.ticket_id = requestedId;
+		} else if (!existing || (!numbered && ticket.ticket_id !== existing.ticket_id && (requestedId === ticket.ticket_id || ticket.id !== existing.ticket_ref))) {
+			values.ticket_id = ticket.ticket_id;
+		}
+	} else if (requestedId) {
+		values.ticket_id = requestedId;
+	} else if (ticket) {
+		values.ticket_id = ticket.ticket_id;
+	}
+
+	const finalTicketId = values.ticket_id || (existing ? existing.ticket_id : requestedId || '0');
 
 	const finalTitleId = values.title_id || (existing && !ticketIdChanged ? existing.title_id : null) || (ticket && ticket.title_id)
 		|| (existing && existing.title_id);
@@ -391,10 +451,10 @@ function parsePurchaseInput(app, body, existing = null) {
 	}
 
 	if (ticket && ticket.title_id !== finalTitleId) {
-		throw badRequest(`The ticket file for ticket ${finalTicketId} is for title ${ticket.title_id}, not ${finalTitleId}`);
+		throw badRequest(`The ticket file for ticket ${requestedId || finalTicketId} is for title ${ticket.title_id}, not ${finalTitleId}`);
 	}
 
-	if (values.title_id === undefined && !existing) {
+	if (values.title_id === undefined && (!existing || finalTitleId !== existing.title_id)) {
 		values.title_id = finalTitleId;
 	}
 
@@ -438,6 +498,19 @@ function parsePurchaseInput(app, body, existing = null) {
 
 		if (current && current.platform !== finalPlatform) {
 			throw badRequest(`The record belongs to ${platformName(current.platform)} device ${current.device_id}; choose another device or unassign it`);
+		}
+	}
+
+	// One record per personal ticket; one per device for a common ticket
+	const finalDevice = values.device_ref !== undefined ? values.device_ref : (existing ? existing.device_ref : null);
+	const moved = existing && (ticketIdChanged || finalTitleId !== existing.title_id || (finalDevice && finalDevice !== existing.device_ref));
+
+	if (!existing || moved) {
+		const known = ticket || purchases.ticketForRecord({ ticket_id: finalTicketId, title_id: finalTitleId, platform: finalPlatform });
+		const clash = purchases.conflictFor({ ticket_id: finalTicketId, title_id: finalTitleId, device_ref: finalDevice, ticket: known }, existing ? existing.id : null);
+
+		if (clash) {
+			throw recordConflict(purchases.conflictMessage(clash, known), clash);
 		}
 	}
 
@@ -532,9 +605,9 @@ function parsePurchaseInput(app, body, existing = null) {
 }
 
 /** Positive integer ids from a request body (deduplicated). */
-function parseIds(value) {
+function parseIds(value, name = 'ids') {
 	if (!Array.isArray(value) || !value.length) {
-		throw badRequest('ids must be a non-empty list of record ids');
+		throw badRequest(`${name} must be a non-empty list of row ids`);
 	}
 
 	if (value.length > MAX_BULK_IDS) {
@@ -545,7 +618,7 @@ function parseIds(value) {
 		const number = Number(id);
 
 		if (!Number.isSafeInteger(number) || number < 1) {
-			throw badRequest('ids must be record ids');
+			throw badRequest(`${name} must be row ids`);
 		}
 
 		return number;
@@ -802,8 +875,10 @@ module.exports = function register(router, app) {
 			...row,
 			ticket: ticket ? tickets.publicRow(ticket) : null,
 			ticket_linked: Boolean(row.ticket_ref),
-			library_tickets: tickets.findByTicketId(row.ticket_id).map(entry => tickets.publicRow(entry)),
-			device: deviceSummary(row.device_ref ? devices.findById(row.device_ref) : null)
+			library_tickets: (ticket && ticket.kind === 'common' ? [ticket] : tickets.findByTicketId(row.ticket_id, row.title_id)).map(entry => tickets.publicRow(entry)),
+			device: deviceSummary(row.device_ref ? devices.findById(row.device_ref) : null),
+			// Other titles of this device with the same ticket ID: the console can only be sent one of them
+			shared_ticket_id_records: app.services.purchases.sharedTicketIdRecords(row).map(entry => ({ id: entry.id, title_id: entry.title_id, purchased_at: entry.purchased_at }))
 		};
 	}
 
@@ -815,9 +890,51 @@ module.exports = function register(router, app) {
 				throw error;
 			}
 
+			if (error instanceof PurchaseConflictError) {
+				throw recordConflict(error.message, error.purchase);
+			}
+
 			// The service validates too; its messages are client errors
 			throw badRequest(error.message);
 		}
+	}
+
+	/**
+	 * The record an imported row describes, or null for a new one. A common ticket has many records
+	 * with the same ticket ID; the device and the transaction ID tell them apart.
+	 */
+	function matchImport(input) {
+		const { purchases, tickets } = app.services;
+		const titleId = input.title_id ? normalizeTitleId(input.title_id) : null;
+		const rows = purchases.listByTicketId(input.ticket_id, titleId);
+
+		if (!rows.length) {
+			return null;
+		}
+
+		if (new Set(rows.map(row => row.title_id)).size > 1) {
+			throw badRequest(`Several titles have records for ticket ${input.ticket_id}; give the title_id too`);
+		}
+
+		const exact = (input.device_ref && rows.find(row => row.device_ref === input.device_ref))
+			|| (input.transaction_id && rows.find(row => row.transaction_id === String(input.transaction_id).trim()));
+
+		if (exact) {
+			return exact;
+		}
+
+		const files = tickets.findByTicketId(input.ticket_id, rows[0].title_id);
+		const common = rows.length > 1 || (files.length > 0 && files.every(ticket => ticket.kind === 'common'));
+
+		if (common && (input.device_ref !== undefined || input.transaction_id)) {
+			return null;
+		}
+
+		if (rows.length > 1) {
+			throw badRequest(`Ticket ${input.ticket_id} has ${rows.length} records; give the device_id or transaction_id too`);
+		}
+
+		return rows[0];
 	}
 
 	// ---- List / stats ----------------------------------------------------------------
@@ -941,7 +1058,7 @@ module.exports = function register(router, app) {
 			throw badRequest(`At most ${MAX_IMPORT_ROWS} records can be imported at once`);
 		}
 
-		const { purchases, devices } = app.services;
+		const { devices } = app.services;
 		const result = { created: 0, updated: 0, skipped: 0, errors: [], warnings: [] };
 
 		db.transaction(() => {
@@ -996,7 +1113,7 @@ module.exports = function register(router, app) {
 					}
 
 					input.ticket_id = ticketId;
-					const existing = purchases.findByTicketId(ticketId);
+					const existing = matchImport(input);
 
 					if (existing && mode === 'skip') {
 						result.skipped++;
@@ -1009,9 +1126,9 @@ module.exports = function register(router, app) {
 							const values = parsePurchaseInput(app, input, existing);
 
 							if (values.ticket_ref === undefined && !existing.ticket_ref) {
-								const [ticket] = app.services.tickets.findByTicketId(ticketId).filter(entry => entry.platform === (values.platform || existing.platform));
+								const ticket = app.services.purchases.ticketForRecord({ ...existing, ...values }, null);
 
-								if (ticket && ticket.title_id === (values.title_id || existing.title_id)) {
+								if (ticket && ticket.platform === (values.platform || existing.platform)) {
 									values.ticket_ref = ticket.id;
 								}
 							}
@@ -1066,10 +1183,16 @@ module.exports = function register(router, app) {
 
 			switch (action) {
 				case 'assign':
-					// Records of the other platform cannot belong to this device
-					changed = db.run(`UPDATE purchases SET device_ref = :device, updated_at = :now WHERE ${inIds} AND platform = :platform`, {
-						ids: idList, device: device.id, now, platform: device.platform
-					}).changes;
+					// Records of the other platform cannot belong to this device, nor
+					// records of a ticket the device already has one for (one record per device and ticket)
+					for (const row of db.all(`SELECT * FROM purchases WHERE ${inIds} AND platform = :platform ORDER BY id`, { ids: idList, platform: device.platform })) {
+						const { purchases } = app.services;
+
+						if (!purchases.conflictFor({ ...row, device_ref: device.id, ticket: purchases.ticketForRecord(row) }, row.id)) {
+							changed += db.run('UPDATE OR IGNORE purchases SET device_ref = ?, updated_at = ? WHERE id = ?', [device.id, now, row.id]).changes;
+						}
+					}
+
 					break;
 
 				case 'unassign':
@@ -1098,6 +1221,93 @@ module.exports = function register(router, app) {
 		response.json(result);
 	});
 
+	// A record of each common ticket for each device: the ticket is the template, its bytes and ID stay as they are
+	router.post('/purchases/issue', (request, response) => {
+		const body = request.body || {};
+		const { tickets, purchases, devices } = app.services;
+		const chosen = new Map();
+
+		if (body.ticket_refs !== undefined && body.titles !== undefined) {
+			throw badRequest('Give ticket_refs or titles, not both');
+		}
+
+		if (body.titles !== undefined) {
+			if (!Array.isArray(body.titles) || !body.titles.length || body.titles.length > MAX_BULK_IDS) {
+				throw badRequest(`titles must be a list of 1 to ${MAX_BULK_IDS} title IDs`);
+			}
+
+			for (const value of body.titles) {
+				const titleId = normalizeTitleId(String(value));
+				const platform = titleId && platformForTitleId(titleId);
+				const ticket = platform && tickets.findCommon(platform, titleId);
+
+				if (!titleId) {
+					throw badRequest(`"${String(value).slice(0, 40)}" is not a title ID (16 hex digits)`);
+				}
+
+				if (!ticket) {
+					throw badRequest(`The ticket library has no common ticket for title ${titleId}`);
+				}
+
+				chosen.set(ticket.id, ticket);
+			}
+		} else {
+			for (const id of parseIds(body.ticket_refs, 'ticket_refs')) {
+				const ticket = tickets.get(id);
+
+				if (!ticket) {
+					throw badRequest(`Ticket file #${id} is not in the ticket library`);
+				}
+
+				if (ticket.kind !== 'common') {
+					throw badRequest(`Ticket ${ticket.ticket_id} is a personal ticket: it belongs to one console and one record`);
+				}
+
+				chosen.set(ticket.id, ticket);
+			}
+		}
+
+		let targets;
+
+		if (body.devices === 'all') {
+			targets = db.all('SELECT * FROM devices WHERE status IN (\'R\', \'T\') ORDER BY id');
+		} else {
+			if (!Array.isArray(body.devices) || !body.devices.length || body.devices.length > MAX_BULK_IDS) {
+				throw badRequest('devices must be "all" or a list of DeviceIds / AccountIds');
+			}
+
+			targets = [...new Map(body.devices.map(value => {
+				const device = typeof value === 'number' ? devices.findById(value) : resolveDevice(app, { device: value });
+
+				if (!device) {
+					throw badRequest(`No device matches "${String(value).slice(0, 40)}"`);
+				}
+
+				return [device.id, device];
+			})).values()];
+		}
+
+		if (chosen.size * targets.length > MAX_ISSUED_RECORDS) {
+			throw badRequest(`At most ${MAX_ISSUED_RECORDS} records can be created at once`);
+		}
+
+		const notes = optionalString(body, 'notes', { max: 10000 });
+		const totals = { created: 0, reactivated: 0, existing: 0, skipped: 0 };
+
+		db.transaction(() => {
+			for (const ticket of chosen.values()) {
+				const outcome = purchases.issue(ticket, targets, { notes });
+
+				for (const key of Object.keys(totals)) {
+					totals[key] += outcome[key];
+				}
+			}
+		});
+
+		app.logger.info(`[TICKETS] ${request.admin ? request.admin.username : 'admin'} issued ${chosen.size} common ticket(s) to ${targets.length} device(s): ${totals.created} record(s) created`);
+		response.json({ tickets: chosen.size, devices: targets.length, ...totals });
+	});
+
 	router.post('/purchases/claim', (request, response) => {
 		const { devices } = app.services;
 
@@ -1107,9 +1317,10 @@ module.exports = function register(router, app) {
 			// Records without a ticket file link get the library ticket with the same ticket ID
 			// (claimPurchases matches devices through the linked ticket's console ID)
 			const linked = db.run(`UPDATE purchases SET updated_at = :now, ticket_ref = (
-					SELECT t.id FROM tickets t WHERE t.ticket_id = purchases.ticket_id AND t.platform = purchases.platform ORDER BY t.id LIMIT 1)
+					SELECT t.id FROM tickets t WHERE t.title_id = purchases.title_id AND t.platform = purchases.platform AND (t.kind = 'common' OR t.ticket_id = purchases.ticket_id)
+					ORDER BY t.kind = 'personal' DESC, COALESCE(t.title_version, 0) DESC, t.id DESC LIMIT 1)
 				WHERE ticket_ref IS NULL AND EXISTS (
-					SELECT 1 FROM tickets t WHERE t.ticket_id = purchases.ticket_id AND t.platform = purchases.platform)`, { now }).changes;
+					SELECT 1 FROM tickets t WHERE t.title_id = purchases.title_id AND t.platform = purchases.platform AND (t.kind = 'common' OR t.ticket_id = purchases.ticket_id))`, { now }).changes;
 
 			const rows = db.all('SELECT * FROM devices WHERE console_id IS NOT NULL ORDER BY id');
 			const perDevice = [];
@@ -1167,7 +1378,7 @@ module.exports = function register(router, app) {
 		const total = db.get(`SELECT COUNT(*) AS count ${from} ${clause}`, params).count;
 		const items = db.all(`SELECT u.*, d.id AS device_ref, d.account_id AS account_id, d.console_id AS device_console_id,
 				d.status AS device_status, d.platform AS device_platform,
-				(SELECT p.id FROM purchases p WHERE p.ticket_id = u.ticket_id) AS purchase_id,
+				(SELECT p.id FROM purchases p WHERE p.ticket_id = u.ticket_id ORDER BY (p.device_ref IS d.id) DESC, p.id LIMIT 1) AS purchase_id,
 				(SELECT t.id FROM tickets t WHERE t.ticket_id = u.ticket_id ORDER BY t.id LIMIT 1) AS library_ticket_id,
 				(SELECT t.title_id FROM tickets t WHERE t.ticket_id = u.ticket_id ORDER BY t.id LIMIT 1) AS library_title_id
 			${from} ${clause} ORDER BY u.last_seen_at DESC, u.id DESC LIMIT :limit OFFSET :offset`, { ...params, limit, offset })
@@ -1209,32 +1420,42 @@ module.exports = function register(router, app) {
 		const { purchases, devices } = app.services;
 
 		const result = db.transaction(() => {
-			let purchase = purchases.findByTicketId(ticketId);
-			let created = false;
+			// Default to the console that asked for the ticket
+			if (resolveDevice(app, body) === undefined && entry.device_id) {
+				const asker = devices.findByDeviceId(entry.device_id);
 
-			if (!purchase) {
-				// Default to the console that asked for the ticket
-				if (resolveDevice(app, body) === undefined && entry.device_id) {
-					const asker = devices.findByDeviceId(entry.device_id);
-
-					if (asker) {
-						body.device_ref = asker.id;
-					}
+				if (asker) {
+					body.device_ref = asker.id;
 				}
-
-				// The asking console's platform picks between library tickets, or decides it for odd title IDs
-				const titleId = normalizeTitleId(body.title_id || '');
-
-				if (!body.platform && isPlatform(entry.platform) && (!titleId || !platformForTitleId(titleId))) {
-					body.platform = entry.platform;
-				}
-
-				purchase = createPurchase(parsePurchaseInput(app, body, null), { source: 'unknown-request' });
-				created = true;
 			}
 
-			// Every console's entry for this ticket ID is answered now
-			const removed = db.run('DELETE FROM unknown_ticket_requests WHERE id = ? OR ticket_id IN (?, ?)', [entry.id, entry.ticket_id, ticketId]).changes;
+			// The asking console's platform picks between library tickets, or decides it for odd title IDs
+			const titleId = normalizeTitleId(body.title_id || '');
+
+			if (!body.platform && isPlatform(entry.platform) && (!titleId || !platformForTitleId(titleId))) {
+				body.platform = entry.platform;
+			}
+
+			let purchase;
+			let created = false;
+
+			try {
+				purchase = createPurchase(parsePurchaseInput(app, body, null), { source: 'unknown-request' });
+				created = true;
+			} catch (error) {
+				// The ticket has its record already: the request is answered by that one
+				if (!error.purchase) {
+					throw error;
+				}
+
+				purchase = error.purchase;
+			}
+
+			// A common ticket's record answers this console only; any other record answers every request for the ID
+			const file = purchases.ticketForRecord(purchase);
+			const removed = file && file.kind === 'common'
+				? db.run('DELETE FROM unknown_ticket_requests WHERE id = ? OR (ticket_id IN (?, ?) AND device_id = ?)', [entry.id, entry.ticket_id, ticketId, entry.device_id]).changes
+				: db.run('DELETE FROM unknown_ticket_requests WHERE id = ? OR ticket_id IN (?, ?)', [entry.id, entry.ticket_id, ticketId]).changes;
 
 			return { purchase: selectOne(purchase.id), created, removed };
 		});

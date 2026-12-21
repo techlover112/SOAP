@@ -314,7 +314,7 @@ function create(app) {
 				return 0;
 			}
 
-			return db.run(`UPDATE purchases SET device_ref = ?, updated_at = ?
+			return db.run(`UPDATE OR IGNORE purchases SET device_ref = ?, updated_at = ?
 				WHERE device_ref IS NULL AND platform = ? AND ticket_ref IN (
 					SELECT id FROM tickets WHERE kind = 'personal' AND console_id = ?
 				)`, [device.id, Date.now(), device.platform, device.console_id]).changes;

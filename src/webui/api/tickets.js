@@ -29,18 +29,21 @@ const MAX_TICKET_SIZE = 1024 * 1024;
 // Combined ticket files (a console's ticket store) and ZIP archives of ticket files
 const MAX_TICKET_FILE_SIZE = 64 * 1024 * 1024;
 
-// Linked purchase: purchases.ticket_id is unique, so this join adds at most one row
+// Linked purchase record: a personal ticket has one, a common ticket any number (purchase_count).
+// The join picks one of them (linked and active first), so it adds at most one row.
 const SELECT_COLUMNS = `t.id, t.platform, t.ticket_id, t.title_id, t.title_version, t.console_id, t.account_id, t.kind,
 	t.format_version, t.size, t.sha256, t.source, t.notes, t.created_at,
 	ti.name AS title_name,
 	p.id AS purchase_id, p.status AS purchase_status, p.device_ref AS purchase_device_ref, p.ticket_ref AS purchase_ticket_ref,
 	d.device_id AS purchase_device_id, d.account_id AS purchase_account_id, d.console_id AS purchase_device_console_id,
 	(p.id IS NOT NULL AND (p.ticket_ref = t.id OR (p.ticket_ref IS NULL
-		AND t.id = (SELECT MIN(x.id) FROM tickets x WHERE x.ticket_id = t.ticket_id)))) AS purchase_serves`;
+		AND t.id = (SELECT MIN(x.id) FROM tickets x WHERE x.ticket_id = t.ticket_id AND x.title_id = t.title_id)))) AS purchase_serves,
+	(SELECT COUNT(*) FROM purchases x WHERE (x.ticket_ref = t.id OR (t.kind = 'personal' AND x.ticket_id = t.ticket_id AND x.title_id = t.title_id))) AS purchase_count`;
 
 const FROM = `FROM tickets t
 	LEFT JOIN titles ti ON ti.platform = t.platform AND ti.title_id = t.title_id
-	LEFT JOIN purchases p ON p.ticket_id = t.ticket_id
+	LEFT JOIN purchases p ON p.id = (SELECT x.id FROM purchases x WHERE (x.ticket_ref = t.id OR (t.kind = 'personal' AND x.ticket_id = t.ticket_id AND x.title_id = t.title_id))
+		ORDER BY (x.ticket_ref IS t.id) DESC, (x.status = 'active') DESC, x.id LIMIT 1)
 	LEFT JOIN devices d ON d.id = p.device_ref`;
 
 const SORTS = {
@@ -277,8 +280,11 @@ module.exports = function register(router, app) {
 		const q = typeof query.q === 'string' ? query.q.trim().slice(0, 200) : '';
 
 		if (q) {
-			const like = ['t.ticket_id', 't.title_id', 't.console_id', 'ti.name', 't.notes', 't.source', 'd.device_id']
+			const like = ['t.ticket_id', 't.title_id', 't.console_id', 'ti.name', 't.notes', 't.source']
 				.map(column => `${column} LIKE :q ESCAPE '\\'`);
+
+			like.push(`EXISTS (SELECT 1 FROM purchases x JOIN devices dx ON dx.id = x.device_ref
+				WHERE (x.ticket_ref = t.id OR (t.kind = 'personal' AND x.ticket_id = t.ticket_id AND x.title_id = t.title_id)) AND dx.device_id LIKE :q ESCAPE '\\')`);
 
 			ticketIdSearchValues(q).forEach((ticketId, index) => {
 				like.push(`t.ticket_id = :q_ticket${index}`);
@@ -364,9 +370,8 @@ module.exports = function register(router, app) {
 			throw badRequest(`Cannot tell the platform of title ${info.titleId}; choose Wii U or 3DS`);
 		}
 
-		const hadPurchase = Boolean(purchases.findByTicketId(info.ticketId));
 		const { ticket, created, certificates } = tickets.importTicket(buffer, { platform: platform || undefined, source: 'upload', notes });
-		const purchase = purchases.onTicketImported(ticket);
+		const record = purchases.recordImportedTicket(ticket);
 
 		if (created) {
 			app.logger.info(`[TICKETS] ${request.admin ? request.admin.username : 'admin'} added ${ticket.kind} ticket ${ticket.ticket_id} for ${ticket.title_id}`);
@@ -380,8 +385,8 @@ module.exports = function register(router, app) {
 		response.status(created ? 201 : 200).json({
 			ticket: selectOne(ticket.id),
 			created,
-			purchase: purchaseSummary(purchase),
-			purchase_created: Boolean(purchase && !hadPurchase),
+			purchase: purchaseSummary(record && record.purchase),
+			purchase_created: Boolean(record && record.created),
 			certificates: certificates.map(cert => ({ issuer: cert.issuer, name: cert.name })),
 			certificates_match: certificatesMatch
 		});
@@ -463,9 +468,9 @@ module.exports = function register(router, app) {
 		let purchasesCreated = 0;
 
 		for (const ticket of result.tickets) {
-			const before = purchases.findByTicketId(ticket.ticket_id);
+			const record = purchases.recordImportedTicket(ticket);
 
-			if (purchases.onTicketImported(ticket) && !before) {
+			if (record && record.created) {
 				purchasesCreated++;
 			}
 		}
@@ -551,7 +556,7 @@ module.exports = function register(router, app) {
 
 		const linked = db.all(`SELECT p.*, d.device_id AS device_id, d.account_id AS account_id, d.console_id AS device_console_id
 			FROM purchases p LEFT JOIN devices d ON d.id = p.device_ref
-			WHERE p.ticket_ref = ? OR p.ticket_id = ? ORDER BY p.id`, [ticket.id, ticket.ticket_id]);
+			WHERE p.ticket_ref = ? OR (? = 'personal' AND p.ticket_id = ? AND p.title_id = ?) ORDER BY p.id LIMIT 200`, [ticket.id, ticket.kind, ticket.ticket_id, ticket.title_id]);
 		const owner = ticket.kind === 'personal' && ticket.console_id
 			? app.services.devices.findByConsoleId(ticket.platform, ticket.console_id)
 			: null;

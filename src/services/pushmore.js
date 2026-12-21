@@ -34,6 +34,7 @@ const crypto = require('crypto');
 const { XMLParser } = require('fast-xml-parser');
 const settingsModule = require('../database/settings');
 const { normalizeTitleId, categoryForTitleId } = require('../lib/platforms');
+const { TITLE_TYPES, TASK_TYPES, titleTypeForCategory, describeResult } = require('../lib/pushmore-types');
 
 // ---- Constants -------------------------------------------------------------------
 
@@ -519,6 +520,21 @@ function validateDummyInfo(input) {
 /** Non-fatal remarks about a valid task (shown in the web UI). */
 function taskWarnings(model) {
 	const warnings = [];
+	const isUpdate = model.title_id.startsWith('0005000E');
+
+	if (model.title_type === 1 && !isUpdate) {
+		warnings.push(`Title type 1 is for updates, but ${model.title_id} is not an update title ID (0005000E...).`);
+	} else if (isUpdate && model.title_type !== 1) {
+		warnings.push(`${model.title_id} is an update title: title type 1 is expected.`);
+	}
+
+	if (!TITLE_TYPES.some(entry => entry.value === model.title_type)) {
+		warnings.push(`Title type ${model.title_type} has no known meaning.`);
+	}
+
+	if (!TASK_TYPES.some(entry => entry.value === model.task_type)) {
+		warnings.push(`Task type ${model.task_type} has no known meaning.`);
+	}
 
 	if (!model.title_id.startsWith('0005')) {
 		warnings.push(`Title ${model.title_id} is not a Wii U title ID (0005xxxx...).`);
@@ -984,7 +1000,8 @@ function parseTask(taskNode, at) {
 		model.status = {
 			condition: attr(status, 'condition'),
 			result: attr(status, 'result'),
-			errorCode: attr(status, 'errorCode')
+			errorCode: attr(status, 'errorCode'),
+			decoded: describeResult(attr(status, 'result'))
 		};
 	}
 
@@ -2280,14 +2297,11 @@ function create(app) {
 						version = catalog.version;
 					}
 
-					// Policy evidence (spec section 4): title type 1 expects a patch title ID, type 2
-					// has installed-version and add-on checks. The full mapping is open, so the
-					// category suggestion is opt-in.
+					// By category: update 1, add-on content 2, anything else 0 (see lib/pushmore-types.js)
 					let type = titleType;
 
 					if (titleTypeMode === 'category') {
-						const category = categoryForTitleId('wup', hex);
-						type = category === 'patch' ? 1 : (category === 'aoc' ? 2 : 0);
+						type = titleTypeForCategory(categoryForTitleId('wup', hex));
 					}
 
 					const model = validateTask({ title_id: hex, title_version: version, title_type: type, task_type: taskType, is_dummy: false });
