@@ -19,14 +19,15 @@
 //   DELETE /tickets/:id              remove the file (purchase records stay; their ticket_ref becomes NULL)
 
 const { HttpError, badRequest, notFound, optionalString, intParam, pagination, updateRow } = require('../http');
+const { isZip, ZipError } = require('../../lib/zip');
 const { parseTicket, parseCertificates, BinaryFormatError } = require('../../lib/binary');
 const { normalizeTitleId, platformForTitleId, isPlatform, getPlatform, PLATFORM_IDS } = require('../../lib/platforms');
 const { ticketIdHex, ticketIdSearchValues, deviceSummary } = require('./purchases');
 
 // Tickets are about 0x350 bytes, cetk files a few KiB
 const MAX_TICKET_SIZE = 1024 * 1024;
-// Combined ticket files (a console's ticket store) hold many tickets of under 1 KiB each
-const MAX_TICKET_FILE_SIZE = 32 * 1024 * 1024;
+// Combined ticket files (a console's ticket store) and ZIP archives of ticket files
+const MAX_TICKET_FILE_SIZE = 64 * 1024 * 1024;
 
 // Linked purchase: purchases.ticket_id is unique, so this join adds at most one row
 const SELECT_COLUMNS = `t.id, t.platform, t.ticket_id, t.title_id, t.title_version, t.console_id, t.account_id, t.kind,
@@ -398,7 +399,23 @@ module.exports = function register(router, app) {
 			throw badRequest('The file is empty');
 		}
 
-		const outcome = tickets.importTicketFile(buffer, { platform: platform || undefined, source: 'upload', notes });
+		const options = { platform: platform || undefined, source: 'upload', notes };
+		let outcome;
+
+		if (isZip(buffer)) {
+			// A ZIP archive of ticket files (any folder layout), e.g. a collection of cetk/title.tik files
+			try {
+				outcome = tickets.importTicketArchive(buffer, options);
+			} catch (error) {
+				if (error instanceof ZipError) {
+					throw badRequest(error.message);
+				}
+
+				throw error;
+			}
+		} else {
+			outcome = tickets.importTicketFile(buffer, options);
+		}
 
 		if (!outcome.results.length) {
 			const reason = outcome.errors.length ? outcome.errors[0].error : 'no tickets found';
@@ -424,7 +441,9 @@ module.exports = function register(router, app) {
 			imported,
 			duplicates: outcome.results.filter(result => result.ticket && !result.created).length,
 			failed: outcome.results.filter(result => result.error).length,
+			archive: outcome.files !== undefined ? { files: outcome.files, skipped: outcome.skipped } : null,
 			results: outcome.results.map(result => ({
+				file: result.file || null,
 				offset: result.offset,
 				created: result.created,
 				error: result.error,

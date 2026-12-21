@@ -3,12 +3,12 @@ import { settingEditor } from '../setting-editor.js';
 
 function ticketImport(titleInput) {
 	const folder = h('input', { type: 'file', multiple: true, webkitdirectory: true, 'aria-label': 'NUSspli install folder' });
-	const loose = h('input', { type: 'file', multiple: true, accept: '.tik,.cetk', 'aria-label': 'Ticket files' });
+	const loose = h('input', { type: 'file', multiple: true, accept: '.tik,.cetk,.zip', 'aria-label': 'Ticket files' });
 	const result = h('div', { 'aria-live': 'polite' });
 	const progress = h('p');
 	let files = [];
 	const select = input => {
-		files = [...input.files].filter(file => /\.tik$|^(?:cetk|.+\.cetk)$/i.test(file.name));
+		files = [...input.files].filter(file => /\.tik$|\.zip$|^(?:cetk|.+\.cetk)$/i.test(file.name));
 		(input === folder ? loose : folder).value = '';
 		progress.textContent = files.length + ' ticket file(s) selected';
 		mount(result);
@@ -25,12 +25,12 @@ function ticketImport(titleInput) {
 				progress.textContent = 'Importing file ' + (files.indexOf(file) + 1) + ' of ' + files.length;
 				const name = file.webkitRelativePath || file.name;
 				try {
-					if (file.size > 32 * 1024 * 1024) throw new Error('File exceeds the 32 MiB upload limit');
+					if (file.size > 64 * 1024 * 1024) throw new Error('File exceeds the 64 MiB upload limit');
 					// A file may hold many tickets back to back (NUSspli / Wii U ticket-store files, cetk);
 					// the platform is detected from each ticket's title ID
 					const data = await upload('tickets/import', file, { method: 'POST' });
 					for (const entry of data.results) {
-						const where = data.results.length > 1 ? ' @0x' + entry.offset.toString(16).toUpperCase() : '';
+						const where = entry.file ? ' → ' + entry.file + (entry.offset ? ' @0x' + entry.offset.toString(16).toUpperCase() : '') : data.results.length > 1 ? ' @0x' + entry.offset.toString(16).toUpperCase() : '';
 						if (entry.ticket) {
 							ids.add(entry.ticket.title_id);
 							rows.push({ name: name + where, title: entry.ticket.title_id, status: entry.created ? 'Imported' : 'Already in library' });
@@ -38,7 +38,7 @@ function ticketImport(titleInput) {
 							rows.push({ name: name + where, status: entry.error });
 						}
 					}
-					for (const problem of data.errors) rows.push({ name: name + ' @0x' + problem.offset.toString(16).toUpperCase(), status: problem.error });
+					for (const problem of data.errors) rows.push({ name: name + (problem.file ? ' → ' + problem.file : '') + ' @0x' + problem.offset.toString(16).toUpperCase(), status: problem.error });
 				} catch (error) {
 					rows.push({ name, status: error.message });
 				}
@@ -53,7 +53,7 @@ function ticketImport(titleInput) {
 			start.disabled = folder.disabled = loose.disabled = false;
 		}
 	}));
-	return section('Import NUSspli tickets', h('p', 'Choose an install folder containing title.tik files, or select ticket files, including combined ticket files that hold many tickets (the Wii U ticket store NUSspli works with). Every ticket inside is imported; Wii U and 3DS are detected from the title ID. Only ticket files are uploaded.'),
+	return section('Import NUSspli tickets', h('p', 'Choose an install folder containing title.tik files, or select ticket files, including combined ticket files that hold many tickets (the Wii U ticket store NUSspli works with) and .zip archives full of ticket files. Every ticket inside is imported; Wii U and 3DS are detected from the title ID. Only ticket files are uploaded.'),
 		h('div', { class: 'grid' }, h('label', { class: 'field' }, 'Install folder', folder), h('label', { class: 'field' }, 'Individual tickets', loose)), start, progress, result);
 }
 

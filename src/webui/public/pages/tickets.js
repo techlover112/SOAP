@@ -11,9 +11,9 @@ import { editPurchase } from './purchases.js';
 const PAGE_SIZE = 50;
 const MAX_FILE_SIZE = 1024 * 1024;
 // Combined ticket files (a console's ticket store, as NUSspli uses) can hold many tickets
-const MAX_BUNDLE_SIZE = 32 * 1024 * 1024;
+const MAX_BUNDLE_SIZE = 64 * 1024 * 1024;
 // Files worth sending when a whole folder is chosen
-const TICKET_FILE_NAME = /(\.tik|^cetk|\.cetk)$/i;
+const TICKET_FILE_NAME = /(\.tik|^cetk|\.cetk|\.zip)$/i;
 const PLATFORM_NAMES = { wup: 'Wii U', ctr: '3DS' };
 const SORT_OPTIONS = [
 	{ value: '', label: 'Newest first' },
@@ -226,7 +226,7 @@ export default {
 
 			for (const result of batch) {
 				if (result.file.size > MAX_BUNDLE_SIZE) {
-					Object.assign(result, { status: 'error', message: 'Larger than 32 MiB: not a ticket file' });
+					Object.assign(result, { status: 'error', message: 'Larger than 64 MiB: split it into smaller files' });
 					failed++;
 					renderResults();
 					continue;
@@ -246,9 +246,10 @@ export default {
 						file: result.file,
 						status: entry.error ? 'error' : entry.created ? 'imported' : 'duplicate',
 						message: [
-							count > 1 ? `Ticket ${index + 1} of ${count} (offset 0x${entry.offset.toString(16).toUpperCase()})` : null,
+							entry.file ? `In ${entry.file}` : null,
+							count > 1 ? `ticket ${index + 1} of ${count}${entry.file ? '' : ` (offset 0x${entry.offset.toString(16).toUpperCase()})`}` : null,
 							entry.error
-						].filter(Boolean).join(': ') || null,
+						].filter(Boolean).join(', ') || null,
 						ticket: entry.ticket,
 						purchase: entry.purchase,
 						purchaseCreated: entry.purchase_created,
@@ -257,7 +258,7 @@ export default {
 					}));
 
 					for (const error of response.errors) {
-						rows.push({ file: result.file, status: 'error', message: `At offset 0x${error.offset.toString(16).toUpperCase()}: ${error.error}` });
+						rows.push({ file: result.file, status: 'error', message: `${error.file ? `${error.file}: ` : ''}at offset 0x${error.offset.toString(16).toUpperCase()}: ${error.error}` });
 					}
 
 					imported += response.imported;
@@ -309,7 +310,7 @@ export default {
 				}
 			},
 			h('strong', 'Drop ticket files here'),
-			h('div', 'title.tik, cetk, or combined ticket files that hold many tickets (the Wii U ticket store NUSspli uses). Several at once. Click to choose files.'));
+			h('div', 'title.tik, cetk, combined ticket files that hold many tickets (the Wii U ticket store NUSspli uses), or a .zip full of ticket files. Several at once. Click to choose files.'));
 
 			dropzone.addEventListener('dragover', event => {
 				event.preventDefault();

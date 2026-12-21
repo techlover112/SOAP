@@ -10,6 +10,7 @@ const settingsModule = require('../database/settings');
 const { parseTicket, extractTicket, parseCertificates, ticketCertificates, splitTicketFile } = require('../lib/binary');
 const { platformForTitleId, normalizeTitleId, isPlatform } = require('../lib/platforms');
 const defaultCerts = require('../lib/certs');
+const zip = require('../lib/zip');
 
 settingsModule.define('certs.wup', {
 	group: 'Certificates',
@@ -165,6 +166,61 @@ function create(app) {
 				certificates: split.certificates.map(cert => ({ issuer: cert.issuer, name: cert.name, base64: Buffer.from(cert.data).toString('base64') })),
 				errors: split.errors
 			};
+		},
+
+		/**
+		 * Import every ticket file inside a ZIP archive (any folder layout): entries named
+		 * *.tik, *.cetk or cetk, each of which may itself hold several tickets. Each ticket
+		 * is stored byte for byte, exactly as importTicketFile() does.
+		 * Returns { results: [... with file], certificates, errors: [... with file], files, skipped }.
+		 */
+		importTicketArchive(buffer, options = {}) {
+			const entries = zip.listEntries(buffer).filter(entry => !entry.directory);
+			const out = { results: [], certificates: [], errors: [], files: 0, skipped: 0 };
+			let unpacked = 0;
+
+			for (const entry of entries) {
+				const base = entry.name.split('/').pop();
+
+				if (entry.name.startsWith('__MACOSX/') || base.startsWith('._') || !/^(cetk|.+\.(tik|cetk))$/i.test(base)) {
+					out.skipped++;
+					continue;
+				}
+
+				unpacked += entry.size;
+
+				if (unpacked > 256 * 1024 * 1024) {
+					out.errors.push({ file: entry.name, offset: 0, error: 'The archive unpacks to more than 256 MiB; split it' });
+					break;
+				}
+
+				let data;
+
+				try {
+					data = zip.readEntry(buffer, entry);
+				} catch (error) {
+					out.errors.push({ file: entry.name, offset: 0, error: error.message });
+					continue;
+				}
+
+				out.files++;
+				const outcome = service.importTicketFile(data, options);
+
+				out.results.push(...outcome.results.map(result => ({ ...result, file: entry.name })));
+				out.errors.push(...outcome.errors.map(error => ({ ...error, file: entry.name })));
+
+				if (!outcome.results.length && !outcome.errors.length) {
+					out.errors.push({ file: entry.name, offset: 0, error: 'No ticket in this file' });
+				}
+
+				for (const cert of outcome.certificates) {
+					if (!out.certificates.some(known => known.base64 === cert.base64)) {
+						out.certificates.push(cert);
+					}
+				}
+			}
+
+			return out;
 		},
 
 		delete(id) {

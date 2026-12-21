@@ -99,6 +99,7 @@ Consoles ask ECS for tickets by **ticket ID** (sent as "TIVs": `<ticketId>.<vers
 
 - Upload tickets on the **Ticket library** page: personal tickets dumped from your own consoles, and `cetk` common tickets. Files in `titles/` are imported at startup.
 - **Combined ticket files** work too: a file holding many tickets back to back, such as the Wii U ticket store (`/vol/slc/sys/rights/ticket/apps/<xxxx>/<xxxxxxxx>.tik`) that NUSspli reads and writes. Every ticket inside is imported (Wii U or 3DS detected per ticket). **Import a folder…** takes a whole dumped ticket store or NUSspli package folder at once.
+- **A .zip of tickets** (up to 64 MiB) is unpacked on the server: every `.tik`, `.cetk` or `cetk` entry is imported, in any folder layout, and other entries are skipped. Each entry may itself be a combined ticket file. Stored and deflated zips are supported; encrypted entries, ZIP64 archives and entries that unpack to more than 32 MiB (or over 256 MiB in all) are refused.
 - A personal ticket creates a purchase record automatically. That record goes to the device whose console ID matches the ticket's, now or as soon as that console registers.
 - The **Known tickets** page lists, edits, revokes, assigns, imports and exports purchase records. It also shows the ticket IDs consoles asked for that the server doesn't know.
 - Each console's TIV list (`GetAccountStatus`, `AccountListETicketIds`) comes from its records. That stops the 3DS from hiding installed titles, which used to happen when the server sent an empty list.
