@@ -407,6 +407,15 @@ module.exports = function register(router, app) {
 
 		const imported = outcome.results.filter(result => result.created).length;
 
+		// Does an appended certificate chain (cetk) match the configured one? Same check as POST /tickets.
+		const lastTicket = [...outcome.results].reverse().find(result => result.ticket);
+		let certificatesMatch = null;
+
+		if (outcome.certificates.length && lastTicket) {
+			const configured = new Set(tickets.getCerts(lastTicket.ticket.platform));
+			certificatesMatch = outcome.certificates.length === configured.size && outcome.certificates.every(cert => configured.has(cert.base64));
+		}
+
 		if (imported) {
 			app.logger.info(`[TICKETS] ${request.admin ? request.admin.username : 'admin'} imported ${imported} ticket(s) from one file`);
 		}
@@ -423,7 +432,8 @@ module.exports = function register(router, app) {
 				purchase: purchaseSummary(result.purchase),
 				purchase_created: result.purchaseCreated
 			})),
-			certificates: outcome.certificates,
+			certificates: outcome.certificates.map(cert => ({ issuer: cert.issuer, name: cert.name })),
+			certificates_match: certificatesMatch,
 			errors: outcome.errors
 		});
 	});

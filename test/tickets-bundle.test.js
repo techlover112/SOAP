@@ -106,3 +106,45 @@ test('POST /tickets/import imports every ticket of a combined file with purchase
 	const noCsrf = await app.fetch('/admin/api/tickets/import', { method: 'POST', body: bundle, headers: { Cookie: admin.cookie, 'Content-Type': 'application/octet-stream' } });
 	assert.equal(noCsrf.status, 403);
 });
+
+test('every ticket is stored byte for byte, including ones with a short content-index size', async t => {
+	const app = await startTestApp();
+	t.after(() => app.close());
+	const { tickets } = app.app.services;
+
+	const withSize = (ticketId, totalHeaderSize) => {
+		const ticket = Buffer.from(minimalTicket(ticketId));
+		ticket.writeUInt32BE(totalHeaderSize, 0x140 + 0x164 + 4);
+
+		return ticket;
+	};
+	const pieces = [withSize('501', 0), withSize('502', 8), withSize('503', 0x14), makeTicket({ ticketId: '504' })];
+	const outcome = tickets.importTicketFile(Buffer.concat(pieces));
+
+	assert.deepEqual(outcome.errors, []);
+	assert.equal(outcome.results.length, 4);
+
+	pieces.forEach((piece, index) => {
+		const stored = tickets.findByTicketId(String(501 + index))[0];
+		assert.ok(stored.data.equals(piece), `ticket ${501 + index} stored exactly as found (${stored.data.length} vs ${piece.length} bytes)`);
+	});
+});
+
+test('POST /tickets/import reports whether an appended certificate chain matches the configured one', async t => {
+	const app = await startTestApp();
+	t.after(() => app.close());
+	const admin = await app.admin();
+	const ctrChain = Buffer.concat(defaultCerts.ctr.map(cert => Buffer.from(cert, 'base64')));
+	const cetk = ticketId => makeTicket({ ticketId, titleId: '0005000010102000', consoleId: 0 });
+
+	let response = await admin.post('tickets/import', Buffer.concat([cetk('601'), CHAIN]));
+	assert.equal(response.data.certificates_match, true);
+	assert.deepEqual(response.data.certificates.map(cert => cert.name), ['CA00000003', 'XS0000000c']);
+	assert.equal(response.data.certificates[0].base64, undefined, 'certificate bytes are not echoed back');
+
+	response = await admin.post('tickets/import', Buffer.concat([cetk('602'), ctrChain]));
+	assert.equal(response.data.certificates_match, false, 'a Wii U ticket with the 3DS chain');
+
+	response = await admin.post('tickets/import', cetk('603'));
+	assert.equal(response.data.certificates_match, null, 'no chain in the file');
+});

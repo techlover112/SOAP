@@ -162,7 +162,7 @@ function create(app) {
 
 			return {
 				results,
-				certificates: split.certificates.map(cert => ({ issuer: cert.issuer, name: cert.name })),
+				certificates: split.certificates.map(cert => ({ issuer: cert.issuer, name: cert.name, base64: Buffer.from(cert.data).toString('base64') })),
 				errors: split.errors
 			};
 		},

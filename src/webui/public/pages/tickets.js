@@ -253,7 +253,7 @@ export default {
 						purchase: entry.purchase,
 						purchaseCreated: entry.purchase_created,
 						certificates: index === count - 1 ? response.certificates : [],
-						certificatesMatch: null
+						certificatesMatch: index === count - 1 ? response.certificates_match : null
 					}));
 
 					for (const error of response.errors) {
@@ -262,7 +262,14 @@ export default {
 
 					imported += response.imported;
 					failed += rows.filter(row => row.status === 'error').length;
-					state.results.splice(state.results.indexOf(result), 1, ...rows);
+					// A newer batch may have dropped this entry from the list: then show its rows first
+					const position = state.results.indexOf(result);
+
+					if (position === -1) {
+						state.results.unshift(...rows);
+					} else {
+						state.results.splice(position, 1, ...rows);
+					}
 				} catch (error) {
 					Object.assign(result, { status: 'error', message: error.message });
 					failed++;

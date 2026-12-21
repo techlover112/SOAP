@@ -63,11 +63,13 @@ function parseTicket(buffer) {
 	const formatVersion = buffer.readUInt8(o + 0x7C);
 	let size = o + 0x164;
 
-	// Version 1 tickets (Wii U / 3DS) end with a content index whose header holds its total size
+	// Version 1 tickets (Wii U / 3DS) end with a content index whose header holds its total
+	// size. Like NUSspli (src/ticket.c), the 0x14-byte index header always counts, even when
+	// the stored total is smaller, so splitTicketFile() and this agree byte for byte.
 	if (formatVersion === 1 && buffer.length >= o + 0x164 + 8) {
-		const contentIndexSize = buffer.readUInt32BE(o + 0x164 + 4);
+		const contentIndexSize = Math.max(0x14, buffer.readUInt32BE(o + 0x164 + 4));
 
-		if (contentIndexSize > 0 && o + 0x164 + contentIndexSize <= buffer.length) {
+		if (o + 0x164 + contentIndexSize <= buffer.length) {
 			size = o + 0x164 + contentIndexSize;
 		}
 	}
