@@ -12,8 +12,12 @@
 // console and title, all serving the same unchanged file. A record carries the ID
 // inside the file, so the TIV list and the ticket a console installs agree (NIM
 // compares them). Ticket files are never edited: changing one breaks its signature.
-// ecs.numberCommonTicketRecords (off by default) numbers the records 1, 2, 3...
-// instead, as an experiment; the file then no longer matches the advertised ID.
+//
+// ecs.sequentialTicketIds (off by default) instead gives every new record its own
+// number (1, 2, 3...) as its TIV, unique across the database, whatever the file's
+// own ID is. The file is still served unchanged, so the advertised ID and the ID
+// inside the installed ticket deliberately differ (NIM may reconcile them). The
+// 'numbered' column marks such a record; ticketForRecord serves its linked file.
 //
 // Ticket IDs are not unique across titles, so files are looked up by ID and title.
 
@@ -39,10 +43,10 @@ settingsModule.define('ecs.autoCreatePurchases', {
 	description: 'Create the purchase record automatically for each personal ticket added to the ticket library (and assign it to the device with the matching console ID). Personal tickets are not served without their record.'
 });
 
-settingsModule.define('ecs.numberCommonTicketRecords', {
+settingsModule.define('ecs.sequentialTicketIds', {
 	group: 'ECS',
 	default: false,
-	description: 'EXPERIMENTAL. Give each new purchase record made from a common ticket the next number (1, 2, 3...) as its ticket ID / TIV, instead of the ID inside the ticket file. The file is still sent unchanged, so the console installs a ticket whose ID differs from the list and may request it again or delete it. Existing records keep their IDs.'
+	description: 'EXPERIMENTAL. Give every new purchase record the next number (1, 2, 3...) as its ticket ID / TIV, unique across the database, instead of the ID inside the ticket file. The file is still sent unchanged, so the console is told a ticket ID that differs from the one inside the ticket it installs, and depending on how it reconciles its ticket list it may re-request or drop the ticket. Existing records keep their IDs. Leave off to advertise the real ID in each file (so the two always match).'
 });
 
 const STATUSES = ['active', 'revoked', 'deleted'];
@@ -125,9 +129,8 @@ function create(app) {
 		 */
 		findForTicket(ticket, deviceRef = null) {
 			if (ticket.kind === 'personal') {
-				const rows = service.listByTicketId(ticket.ticket_id, ticket.title_id);
-
-				return rows.find(row => row.ticket_ref === ticket.id) || rows.find(row => !row.ticket_ref) || rows[0];
+				return db.get('SELECT * FROM purchases WHERE ticket_ref = ? ORDER BY id LIMIT 1', [ticket.id])
+					|| service.listByTicketId(ticket.ticket_id, ticket.title_id).find(row => !row.ticket_ref);
 			}
 
 			return db.all('SELECT * FROM purchases WHERE platform = ? AND title_id = ? AND device_ref IS ? ORDER BY status = \'active\' DESC, id', [
@@ -142,14 +145,15 @@ function create(app) {
 		/**
 		 * The library file served for a record: the linked file, else the one with the record's ticket
 		 * ID and title (this device's personal ticket, then common, then any personal ticket). Another
-		 * ticket of the title is never substituted; only a numbered record takes any common ticket of it.
+		 * ticket of the title is never substituted. A numbered record (its TIV is a server-assigned
+		 * number, not the file's ID) always serves its own linked file, of whatever kind.
 		 */
 		ticketForRecord(purchase, device = null) {
 			const { tickets } = app.services;
 			const linked = purchase.ticket_ref ? tickets.get(purchase.ticket_ref) : null;
 
 			if (linked && linked.title_id === purchase.title_id
-				&& (linked.ticket_id === purchase.ticket_id || (purchase.numbered && linked.kind === 'common'))) {
+				&& (purchase.numbered || linked.ticket_id === purchase.ticket_id)) {
 				return linked;
 			}
 
@@ -163,7 +167,7 @@ function create(app) {
 			return tickets.findByTicketId(purchase.ticket_id, purchase.title_id).sort((a, b) => rank(a) - rank(b) || a.id - b.id)[0] || null;
 		},
 
-		/** The next ticket number for a record of a common ticket (never reused, never a personal ticket's ID). */
+		/** The next sequential ticket number, never reused and never equal to a ticket file's own ID. */
 		nextTicketNumber() {
 			let { value } = db.get('SELECT value FROM purchase_counter WHERE id = 1');
 
@@ -186,11 +190,14 @@ function create(app) {
 		conflictFor({ ticket_id: ticketId, title_id: titleId, device_ref: deviceRef, ticket = null }, excludeId = null) {
 			const other = row => row && row.id !== excludeId;
 
-			if (ticket && ticket.kind === 'common') {
-				const numbered = ticketId && ticketId !== ticket.ticket_id ? service.listByTicketId(ticketId).find(other) : null;
-				const own = deviceRef ? service.findForTicket(ticket, deviceRef) : null;
+			if (ticket && ticket.kind === 'personal') {
+				return other(service.findForTicket(ticket, deviceRef));
+			}
 
-				return numbered || (other(own) ? own : null);
+			if (ticket && ticket.kind === 'common') {
+				const numbered = ticketId && ticketId !== ticket.ticket_id ? other(service.listByTicketId(ticketId).find(other)) : null;
+
+				return numbered || other(deviceRef ? service.findForTicket(ticket, deviceRef) : null);
 			}
 
 			return service.listByTicketId(ticketId, titleId).find(row => other(row)
@@ -376,8 +383,8 @@ function create(app) {
 		 * Create a purchase record.
 		 * values: { platform, ticket_id, title_id, tiv_version, device_ref, ticket_ref, item_id, transaction_id,
 		 *           price_amount, currency, license_kind, limits, status, purchased_at, source, notes }
-		 * For a title with a common ticket, ticket_id may be left out: the record gets
-		 * the ID inside the file (or the next number, see ecs.numberCommonTicketRecords).
+		 * For a title with a library ticket, ticket_id may be left out: the record gets
+		 * the ID inside the file (or the next number, see ecs.sequentialTicketIds).
 		 */
 		create(values) {
 			let ticketId = normalizeTicketId(values.ticket_id);
@@ -413,7 +420,7 @@ function create(app) {
 				throw new Error(`Ticket file #${linked.id} is ticket ${linked.ticket_id} for title ${linked.title_id}, not ticket ${ticketId} for title ${titleId}`);
 			}
 
-			if (fromCommon && !ticketId) {
+			if (!ticketId && known) {
 				ticketId = known.ticket_id;
 			}
 
@@ -423,7 +430,8 @@ function create(app) {
 				throw new PurchaseConflictError(service.conflictMessage(clash, known), clash);
 			}
 
-			if (fromCommon && settings.get('ecs.numberCommonTicketRecords') && (!ticketId || ticketId === known.ticket_id)) {
+			// Every new record gets its own number when the setting is on, unless a specific different ID was asked for
+			if (known && settings.get('ecs.sequentialTicketIds') && (!ticketId || ticketId === known.ticket_id)) {
 				ticketId = service.nextTicketNumber();
 				numbered = true;
 			}
@@ -442,7 +450,7 @@ function create(app) {
 				tiv_version: Number(values.tiv_version) || 0,
 				title_id: titleId,
 				device_ref: values.device_ref || null,
-				ticket_ref: values.ticket_ref || (fromCommon ? known.id : null),
+				ticket_ref: values.ticket_ref || ((fromCommon || numbered) && known ? known.id : null),
 				item_id: values.item_id === undefined ? null : values.item_id,
 				transaction_id: values.transaction_id || newTransactionId(),
 				price_amount: values.price_amount === undefined || values.price_amount === null ? null : String(values.price_amount),

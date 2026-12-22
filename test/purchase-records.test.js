@@ -89,6 +89,11 @@ test('a personal ticket has exactly one record and needs it', async t => {
 	assert.equal((await admin.post('purchases/issue', { ticket_refs: [ticket.id], devices: 'all' })).status, 400);
 	assert.throws(() => services.purchases.create({ ticket_id: '500', title_id: GAME, device_ref: two.id }), /already has its purchase record/);
 
+	// Still one record per personal ticket when sequential IDs are on
+	app.app.settings.set('ecs.sequentialTicketIds', true);
+	assert.equal((await admin.post('purchases/issue', { ticket_refs: [ticket.id], devices: 'all' })).status, 400);
+	app.app.settings.set('ecs.sequentialTicketIds', false);
+
 	await admin.del(`purchases/${purchase.id}`);
 	assert.equal(services.purchases.resolveTicket(one, '500').reason, 'no-record');
 	assert.equal((await app.soap('ecs', 'AccountGetETickets', { ...auth(one), TicketId: '500' })).body.ErrorCode, '701');
@@ -119,7 +124,7 @@ test('titles sharing ticket ID 0: the record picks the ticket, never the first m
 	assert.equal(details.body.ETicketInfos.TitleId, GAME);
 });
 
-test('ecs.numberCommonTicketRecords numbers new records 1, 2, 3 and leaves the files alone', async t => {
+test('ecs.sequentialTicketIds numbers every new record 1, 2, 3 and leaves the files alone', async t => {
 	const { app, admin, services } = await setup(t);
 	const device = register(app);
 	const demo = makeTicket({ ticketId: '0', titleId: DEMO, consoleId: 0 });
@@ -130,7 +135,7 @@ test('ecs.numberCommonTicketRecords numbers new records 1, 2, 3 and leaves the f
 	// Off by default: another ID than the file's is refused
 	assert.equal((await admin.post('purchases', { ticket_id: '5', title_id: DEMO, device_ref: device.id })).status, 400);
 
-	app.app.settings.set('ecs.numberCommonTicketRecords', true);
+	app.app.settings.set('ecs.sequentialTicketIds', true);
 	const first = await admin.post('purchases', { title_id: DEMO, device_ref: device.id });
 	assert.equal(first.data.ticket_id, '1');
 	await admin.post('purchases/issue', { titles: [GAME], devices: 'all' });
@@ -145,7 +150,7 @@ test('ecs.numberCommonTicketRecords numbers new records 1, 2, 3 and leaves the f
 	assert.equal((await admin.post('purchases', { title_id: GAME, device_ref: device.id })).data.ticket_id, '4');
 
 	// Back to normal: a record can return to its file's ID
-	app.app.settings.set('ecs.numberCommonTicketRecords', false);
+	app.app.settings.set('ecs.sequentialTicketIds', false);
 	const back = await admin.put(`purchases/${first.data.id}`, { ticket_id: '0' });
 	assert.equal(back.data.tiv, '0.0', JSON.stringify(back.data));
 });
@@ -242,7 +247,7 @@ test('imports without ticket files keep one record per console; numbered records
 
 	app.app.db.run('DELETE FROM purchases');
 	await admin.post('tickets', makeTicket({ ticketId: '0', titleId: GAME, consoleId: 0 }));
-	app.app.settings.set('ecs.numberCommonTicketRecords', true);
+	app.app.settings.set('ecs.sequentialTicketIds', true);
 	await admin.post('purchases/issue', { titles: [GAME], devices: 'all' });
 	data = (await admin.get('purchases/export', { query: { format: 'json' } })).data;
 
@@ -256,7 +261,7 @@ test('imports without ticket files keep one record per console; numbered records
 	assert.equal(services.purchases.resolveTicket(services.devices.findByDeviceId(secondId), '0').reason, 'revoked');
 
 	app.app.db.run('DELETE FROM purchases');
-	app.app.settings.set('ecs.numberCommonTicketRecords', false);
+	app.app.settings.set('ecs.sequentialTicketIds', false);
 	result = (await admin.post('purchases/import', { format: 'json', data })).data;
 	assert.deepEqual([result.created, result.errors], [2, []]);
 	assert.ok(services.purchases.ticketForRecord(services.purchases.findByTicketId('2')));
@@ -297,6 +302,50 @@ test('personal tickets: ticket_ref edits obey the one-record rule; transfers res
 	app.app.db.run('UPDATE purchases SET status = \'revoked\' WHERE device_ref = ? AND ticket_id = \'900\'', [two.id]);
 	services.purchases.transferRecords(one.id, two.id);
 	assert.equal(services.purchases.resolveTicket(two, '900').reason, 'revoked');
+});
+
+test('sequential TIVs: every record is numbered, never collides, and serves its file unchanged', async t => {
+	const { app, admin, services } = await setup(t);
+	const device = register(app);
+	const other = register(app, secondId);
+	app.app.settings.set('ecs.sequentialTicketIds', true);
+	const embeddedId = base64 => Buffer.from(base64, 'base64').readBigUInt64BE(0x1D0).toString();
+
+	// A personal ticket: its record is numbered, the file keeps its own console-bound ID
+	const personalFile = makeTicket({ ticketId: '7777', titleId: GAME, consoleId: 0x12345678 });
+	const personal = (await admin.post('tickets', personalFile)).data;
+	assert.equal(personal.purchase.device_ref, device.id);
+	assert.equal(personal.purchase.ticket_id, '1', 'the TIV increments, not the file ID 7777');
+
+	// Common tickets issued to two consoles: four distinct TIVs, none equal to the files' IDs
+	const demoFile = makeTicket({ ticketId: '0', titleId: DEMO, consoleId: 0 });
+	await admin.post('tickets', demoFile);
+	await admin.post('tickets', makeTicket({ ticketId: '0', titleId: '0005000010103300', consoleId: 0 }));
+	await admin.post('purchases/issue', { titles: [DEMO, '0005000010103300'], devices: 'all' });
+
+	const ids = app.app.db.all('SELECT ticket_id FROM purchases ORDER BY CAST(ticket_id AS INTEGER)').map(row => row.ticket_id);
+	assert.deepEqual(ids, ['1', '2', '3', '4', '5'], 'every record has a unique incrementing TIV');
+	assert.equal(app.app.db.get('SELECT COUNT(DISTINCT ticket_id) AS n FROM purchases').n, 5);
+
+	// What ECS advertises and what it serves: the TIV is the number, the bytes are the untouched file
+	assert.deepEqual((await app.soap('ecs', 'AccountListETicketIds', auth(device))).body.TIV.sort(),
+		['1.0', '2.0', '4.0']);
+	const got = await app.soap('ecs', 'AccountGetETickets', { ...auth(device), TicketId: '1' });
+	assert.ok(Buffer.from(got.body.ETickets, 'base64').equals(personalFile), 'personal file byte for byte');
+	assert.equal(embeddedId(got.body.ETickets), '7777', 'the ID inside the file is unchanged');
+	const demoTiv = services.purchases.ticketForRecord(services.purchases.findByTicketId('2'));
+	assert.equal(demoTiv.title_id, DEMO);
+	assert.ok((await app.soap('ecs', 'AccountGetETickets', { ...auth(device), TicketId: '2' })).body.ETickets);
+
+	// The two consoles get their own numbered records, both serving the same demo file
+	assert.deepEqual((await app.soap('ecs', 'AccountListETicketIds', auth(other))).body.TIV.sort(), ['3.0', '5.0']);
+	assert.ok(Buffer.from((await app.soap('ecs', 'AccountGetETickets', { ...auth(other), TicketId: '3' })).body.ETickets, 'base64').equals(demoFile));
+
+	// Off again: new records go back to the file's own ID, and the numbered ones still resolve
+	app.app.settings.set('ecs.sequentialTicketIds', false);
+	services.tickets.importTicket(makeTicket({ ticketId: '5000', titleId: '000500001010EC00', consoleId: 0 }));
+	assert.equal((await admin.post('purchases', { title_id: '000500001010EC00', device_ref: device.id })).data.ticket_id, '5000');
+	assert.ok(services.purchases.resolveTicket(device, '1').ticket, 'the numbered personal record still serves');
 });
 
 test('upgrade keeps records and their transactions, and gives orphan personal tickets a record', t => {

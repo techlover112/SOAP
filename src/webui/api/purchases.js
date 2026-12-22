@@ -449,10 +449,10 @@ function parsePurchaseInput(app, body, existing = null, { importing = false } = 
 
 	if (ticket && ticket.kind === 'common') {
 		// The record carries the ID inside the file, so the console finds the ticket it was told about
-		const numbering = app.settings.get('ecs.numberCommonTicketRecords');
+		const sequential = app.settings.get('ecs.sequentialTicketIds');
 
 		if (requestedId && requestedId !== ticket.ticket_id && !(existing && requestedId === existing.ticket_id)) {
-			if (!numbering && !explicitNumber && ticket.title_id === (values.title_id || ticket.title_id)) {
+			if (!sequential && !explicitNumber && ticket.title_id === (values.title_id || ticket.title_id)) {
 				throw badRequest(`The common ticket for title ${ticket.title_id} has ticket ID ${ticket.ticket_id}, not ${requestedId}. Leave the ticket ID empty to use it.`);
 			}
 

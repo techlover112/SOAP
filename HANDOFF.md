@@ -140,7 +140,7 @@ Stale remote branches that can be deleted: every `claude/gifted-meitner-4i6axo-w
   - Stored in the smallest unit.
   - Wire format `ecs.amountFormat`: `decimal` (default; 0.01, 25.00) or `integer` (shopdeck-style).
   - Zero-decimal currencies (JPY, KRW, TWD, CLP) are always whole numbers.
-- **Purchase records:** personal ticket = one record; common ticket = one record per device and title, using the ID inside the file. Ticket IDs are not unique across titles, so look files up with `ticketForRecord`, never by ID alone. Ticket files are never edited to match a record. `ecs.numberCommonTicketRecords` (off) numbers new records 1, 2, 3... as an experiment requested by the owner.
+- **Purchase records:** personal ticket = one record; common ticket = one record per device and title, using the ID inside the file. Ticket IDs are not unique across titles, so look files up with `ticketForRecord`, never by ID alone. Ticket files are never edited to match a record. `ecs.sequentialTicketIds` (off) gives every new record a unique incrementing TIV (the `numbered` column), serving its linked file unchanged whatever ID is inside it; `ticketForRecord`/`findForTicket`/`conflictFor` key numbered records on the file, not the ID. Requested by the owner.
 - **Pushmore types and ECS trace:** `docs/handoff/pushmore-ecs-handoff.md`; the definitions live in `src/lib/pushmore-types.js`.
 - **Pushmore:** see `docs/handoff/pushmore-spec.md`. The implementation follows it byte for byte (big-endian 24-byte record, 0xFFFFFFFF sentinel, decimal title IDs via BigInt, immutable published revisions).
 
