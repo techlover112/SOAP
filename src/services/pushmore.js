@@ -176,6 +176,12 @@ settingsModule.define('pushmore.autoLinkDevices', {
 	description: 'Link a console token to the device whose ECS request (the GetAccountStatus SYSTEM call that follows a revision poll) came from the same IP address. Uses the SOAP request log: it needs soap.logRetention above 0, and soap.logBodies on to recognise the SYSTEM call and the request Country.'
 });
 
+settingsModule.define('pushmore.autoCreateRecords', {
+	group: 'Pushmore',
+	default: true,
+	description: 'Before a console gets its ticket list from ECS, give it a purchase record for every title in the Pushmore lists it was just advertised, using the common ticket in the ticket library. Titles it already has a record for (also a revoked or deleted one) are left alone.'
+});
+
 settingsModule.define('pushmore.autoLinkWindowSeconds', {
 	group: 'Pushmore',
 	default: 120,
@@ -1792,6 +1798,33 @@ function create(app) {
 		return device;
 	}
 
+	/** Pushmore consoles that belong to a device making an ECS request now (see createAdvertisedRecords). */
+	function consolesForEcs(device, ip) {
+		const linked = db.all('SELECT * FROM pushmore_consoles WHERE device_ref = ? AND enabled = 1', [device.id]);
+
+		if (linked.length || !settings.get('pushmore.autoLinkDevices')) {
+			return linked;
+		}
+
+		// Not linked yet: the token that polled just before this request. From this IP if there is one, else
+		// from anywhere (the revision record is plain HTTP, ECS often arrives through an HTTPS proxy with
+		// another address). With several candidates nothing is guessed.
+		const recent = db.all(`SELECT * FROM pushmore_consoles WHERE device_ref IS NULL AND link_mode = 'auto' AND enabled = 1
+			AND last_seen_at >= ? ORDER BY last_seen_at DESC LIMIT 50`, [now() - windowMs()]);
+		const sameIp = recent.filter(entry => ip && entry.last_ip === ip);
+		const candidates = sameIp.length ? sameIp : recent;
+
+		if (candidates.length !== 1) {
+			if (candidates.length) {
+				app.logger.warn(`[PUSHMORE] ${candidates.length} unlinked consoles polled recently; link device ${device.device_id} on the Pushmore page so its records can be created`);
+			}
+
+			return [];
+		}
+
+		return candidates;
+	}
+
 	function autoLinkPending() {
 		if (!settings.get('pushmore.autoLinkDevices')) {
 			return 0;
@@ -2719,6 +2752,67 @@ function create(app) {
 
 		tryAutoLink,
 		autoLinkPending,
+
+		/**
+		 * Give a Wii U a purchase record for each title in the lists its last revision poll advertised.
+		 * NIM polls the revision record, syncs its tickets with ECS and only then downloads the lists
+		 * and checks the rights, so this runs before ECS answers with the ticket list.
+		 * Returns { created: [title IDs], missing: [title IDs without a common ticket] }.
+		 */
+		createAdvertisedRecords(device, { ip } = {}) {
+			const result = { created: [], missing: [] };
+
+			if (!device || device.platform !== 'wup' || !service.isEnabled() || !settings.get('pushmore.autoCreateRecords')) {
+				return result;
+			}
+
+			const { purchases, tickets } = app.services;
+			const titles = new Map();
+
+			for (const entry of consolesForEcs(device, ip)) {
+				for (const kind of ['device', 'country']) {
+					const list = entry[`last_${kind}_list_ref`] ? listRow(entry[`last_${kind}_list_ref`]) : null;
+					const revision = entry[`last_${kind}_revision`];
+					const snapshot = list && list.enabled
+						? db.get('SELECT xml FROM pushmore_revisions WHERE list_ref = ? AND revision = ?', [list.id, revision])
+						: null;
+
+					for (const task of snapshot ? parse(snapshot.xml).lists.flatMap(item => item.tasks) : []) {
+						if (!task.is_dummy && !titles.has(task.title_id)) {
+							titles.set(task.title_id, `Pushmore ${kind} list ${list.list_id}, revision ${revision}`);
+						}
+					}
+				}
+			}
+
+			db.transaction(() => {
+				for (const [titleId, notes] of titles) {
+					if (db.get('SELECT 1 AS found FROM purchases WHERE device_ref = ? AND platform = \'wup\' AND title_id = ?', [device.id, titleId])) {
+						continue;
+					}
+
+					const ticket = tickets.findCommon('wup', titleId);
+
+					if (!ticket) {
+						result.missing.push(titleId);
+						continue;
+					}
+
+					purchases.createFromTicket(ticket, { device_ref: device.id, source: 'pushmore', notes });
+					result.created.push(titleId);
+				}
+			});
+
+			if (result.created.length) {
+				app.logger.info(`[PUSHMORE] Created purchase record(s) for device ${device.device_id}: ${result.created.join(', ')}`);
+			}
+
+			if (result.missing.length) {
+				app.logger.warn(`[PUSHMORE] Device ${device.device_id} was advertised title(s) without a common ticket in the ticket library: ${result.missing.join(', ')}`);
+			}
+
+			return result;
+		},
 
 		/**
 		 * What GET /pushmore/r/<token> answers for a token (no side effects): the

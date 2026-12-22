@@ -124,6 +124,8 @@ By default it uses the plain-HTTP CDN hosts (`ccs.cdn.*`, `nus.cdn.*`), like NUS
 It does not use title keys and does not create tickets. Titles that need a purchased ticket can only be installed by a console whose own ticket is in the ticket library.
 
 # Pushmore (Wii U automatic delivery)
+When a console polls Pushmore, it asks ECS for its tickets before it downloads the lists. So the server first gives it a purchase record for every title in the lists it was advertised, from the common tickets in the ticket library (setting `pushmore.autoCreateRecords`). A title without a common ticket is reported in the server log. The console's Pushmore token must be linked to its device; this happens automatically when only one unlinked console polled recently, and otherwise can be done on the page.
+
 The **Pushmore** page manages delivery-task lists. Title and task types are chosen by meaning (e.g. update, push delivery), and pasted status files are decoded. Each list has a **list ID** and a **revision**. Publishing stores an immutable snapshot at a new revision, and consoles are told about it through a 24-byte revision record:
 
 | Route | Host (firmware default) | Answer |

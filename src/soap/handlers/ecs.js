@@ -316,6 +316,17 @@ function grantFromRequest(ctx, device, source) {
 	return result;
 }
 
+/** TIV list of a device, after adding the records its Pushmore lists call for. Never fails because of Pushmore. */
+function tivList(ctx, device) {
+	try {
+		ctx.services.pushmore.createAdvertisedRecords(device, { ip: ctx.ip });
+	} catch (error) {
+		ctx.logger.error(`[PUSHMORE] Creating purchase records failed: ${error.stack || error.message}`);
+	}
+
+	return ctx.services.purchases.tivsForDevice(device);
+}
+
 // ---- Actions -------------------------------------------------------------------
 
 const actions = {
@@ -381,7 +392,7 @@ const actions = {
 			Country: country,
 			Region: regionOf(ctx, device, country),
 			AccountAttributes: accountAttributes(ctx, device),
-			TIV: ctx.services.purchases.tivsForDevice(device),
+			TIV: tivList(ctx, device),
 			ServiceURLs: serviceUrls,
 			IVSSyncFlag: Boolean(device.ivs_sync_flag),
 			CountryAttribits: ecs.countryAttribits(ctx.platform)
@@ -392,7 +403,7 @@ const actions = {
 	async AccountListETicketIds(ctx) {
 		const device = requireAccount(ctx);
 
-		return { TIV: ctx.services.purchases.tivsForDevice(device) };
+		return { TIV: tivList(ctx, device) };
 	},
 
 	/** TicketIds (plural, repeated) -> ETicketInfos (cleaninty ecs.py:48-62, 301-312). */
