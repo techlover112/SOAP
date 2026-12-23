@@ -192,6 +192,12 @@ async function startTestApp(options = {}) {
 	});
 
 	const app = createApp({ config, databaseFile: ':memory:', logger: silentLogger, requestLog: false });
+
+	// Most tests assert the real ticket IDs inside the files, i.e. the ecs.sequentialTicketIds = off
+	// behaviour. The setting ships on (see its definition); a test opts into that with
+	// startTestApp({ sequentialTicketIds: true }).
+	app.settings.set('ecs.sequentialTicketIds', Boolean(options.sequentialTicketIds));
+
 	const server = await new Promise(resolve => {
 		const listener = app.express.listen(0, '127.0.0.1', () => resolve(listener));
 	});

@@ -45,8 +45,8 @@ settingsModule.define('ecs.autoCreatePurchases', {
 
 settingsModule.define('ecs.sequentialTicketIds', {
 	group: 'ECS',
-	default: false,
-	description: 'EXPERIMENTAL. Give every new purchase record the next number (1, 2, 3...) as its ticket ID / TIV, unique across the database, instead of the ID inside the ticket file. The file is still sent unchanged, so the console is told a ticket ID that differs from the one inside the ticket it installs, and depending on how it reconciles its ticket list it may re-request or drop the ticket. Existing records keep their IDs. Leave off to advertise the real ID in each file (so the two always match).'
+	default: true,
+	description: 'Give every new purchase record the next number (1, 2, 3...) as its ticket ID / TIV, unique across the database, instead of the ID inside the ticket file. The file is still sent unchanged, so the console is told a ticket ID that differs from the one inside the ticket it installs, and depending on how it reconciles its ticket list it may re-request or drop the ticket. Existing records keep their IDs. Leave off to advertise the real ID in each file (so the two always match).'
 });
 
 const STATUSES = ['active', 'revoked', 'deleted'];

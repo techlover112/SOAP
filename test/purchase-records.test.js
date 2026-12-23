@@ -304,6 +304,19 @@ test('personal tickets: ticket_ref edits obey the one-record rule; transfers res
 	assert.equal(services.purchases.resolveTicket(two, '900').reason, 'revoked');
 });
 
+test('sequential ticket IDs ship on by default', async t => {
+	const app = await startTestApp({ sequentialTicketIds: true });
+	t.after(() => app.close());
+	assert.equal(app.app.settings.list().find(entry => entry.key === 'ecs.sequentialTicketIds').default, true, 'the shipped default is on');
+	assert.equal(app.app.settings.get('ecs.sequentialTicketIds'), true);
+
+	const admin = await app.admin();
+	const device = register(app);
+	await admin.post('tickets', makeTicket({ ticketId: '555', titleId: GAME, consoleId: 0 }));
+	const record = await admin.post('purchases', { title_id: GAME, device_ref: device.id });
+	assert.equal(record.data.ticket_id, '1', 'numbered, not the file ID 555');
+});
+
 test('sequential TIVs: every record is numbered, never collides, and serves its file unchanged', async t => {
 	const { app, admin, services } = await setup(t);
 	const device = register(app);

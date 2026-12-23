@@ -56,9 +56,12 @@ test('startup scan imports title.tik files from the titles folder', async t => {
 		await probe.close();
 	});
 
-	const purchase = second.services.purchases.findByTicketId('1504125632659492');
+	// The second app runs under the shipped default (ecs.sequentialTicketIds on), so the scanned
+	// ticket gets a numbered record; the file (with its own ID) is still what resolves.
+	const [purchase] = second.db.all('SELECT * FROM purchases WHERE title_id = ?', ['00050000101999FF']);
 	assert.ok(purchase, 'purchase record created from title.tik');
-	assert.equal(second.services.purchases.resolveTicket(null, '1504125632659492').ticket.title_id, '00050000101999FF');
+	assert.equal(purchase.ticket_id, '1');
+	assert.equal(second.services.purchases.resolveTicket(null, purchase.ticket_id).ticket.title_id, '00050000101999FF');
 });
 
 test('personal tickets are only served to the console they were issued to', async t => {

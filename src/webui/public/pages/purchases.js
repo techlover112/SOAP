@@ -729,8 +729,8 @@ export default {
 					record.shared_ticket_id_records.length
 						? h('div', { class: 'notice warn' }, `This console also has ticket ID ${record.ticket_id} for ${record.shared_ticket_id_records.map(entry => entry.title_id).join(', ')}. ECS asks for tickets by ID only, so just the newest of these records can be delivered. Revoke the others, or use a ticket with its own ID.`)
 						: null,
-					ticket && ticket.kind === 'common' && ticket.ticket_id !== record.ticket_id
-						? h('div', { class: 'notice warn' }, `This record is numbered ${record.ticket_id}, but the ticket file contains ID ${ticket.ticket_id} and is sent unchanged. The console may ask for the ticket again or remove it. To make them match, set the ticket ID to ${ticket.ticket_id}.`)
+					record.numbered && ticket && ticket.ticket_id !== record.ticket_id
+						? h('div', { class: 'notice' }, `Sequential TIVs are on: this record advertises ticket ID ${record.ticket_id}, while the file it serves (unchanged) contains ID ${ticket.ticket_id}. That keeps every title distinct even when files share an ID. If the console re-requests or drops the ticket, turn off ecs.sequentialTicketIds in Settings to advertise ${ticket.ticket_id} instead.`)
 						: null,
 					record.ticket_id === '0'
 						? h('div', { class: 'notice' }, 'This ticket has ticket ID 0. Delivery of an ID 0 ticket through ECS is not confirmed on hardware: in one test the console downloaded it and still reported no rights for the title (105-1706).')
