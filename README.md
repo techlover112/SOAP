@@ -112,6 +112,15 @@ Consoles ask ECS for tickets by **ticket ID** (sent as "TIVs": `<ticketId>.<vers
 
 The server only ever serves ticket files exactly as they were uploaded. It never creates, modifies or personalizes tickets. A personal ticket only works on the console it was issued to.
 
+## DLC packs (Wii U)
+All DLC packs of a game share one title (`0005000C...`) and one ticket. The ticket's content rights say which packs a console owns, so NUS downloads always contain every pack.
+
+To sell packs separately, put the title's TMD in `titles/`, open **CAS (catalog) > DLC packs**, and add each pack with its content indexes. From then on:
+- A purchase needs an `ItemId`, and the console is given the ticket that grants **exactly** what it owns after the purchase. Buying another pack swaps the ticket and raises its TIV version, so the console fetches it again.
+- The ticket library must hold a ticket for every combination (for two packs: pack 1, pack 2, and both). The page lists the ones that are missing. A purchase without a matching ticket is refused and not charged, rather than unlocking more than was bought.
+- Content indexes that no pack sells are ignored when tickets are compared.
+- The title's ticket is no longer handed out through the CDN `cetk`, Pushmore's automatic records or requests without a purchase record. Records made before the split keep their ticket.
+
 # CDN downloader
 The **CDN downloader** page mirrors titles from Nintendo's CDN into `titles/`, ready to serve to consoles. It fetches:
 - the TMD

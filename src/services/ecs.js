@@ -221,6 +221,29 @@ function create(app) {
 		return db.get('SELECT * FROM ecs_transactions WHERE id = ?', [id]);
 	}
 
+	/** findPurchasableTicket for DLC sold by pack: the ticket for what the console will own after buying the item. */
+	function planPacks(device, titleId, itemId) {
+		const item = itemId === null ? null : app.services.cas.getItem(device.platform, itemId);
+
+		if (itemId !== null && (!item || item.title_id !== titleId)) {
+			throw new EcsError('INVALID_PARAMETER', 'ECS - ItemId does not belong to TitleId');
+		}
+
+		const plan = app.services.dlc.plan(device, titleId, item);
+
+		if (plan.error === 'item') {
+			throw new EcsError('INVALID_PARAMETER', 'ECS - This DLC is sold by pack: ItemId is required');
+		}
+
+		if (plan.error === 'no-ticket') {
+			app.logger.warn(`[ECS] No ticket of ${titleId} for device ${device.device_id} grants exactly content indexes ${plan.indexes.join(', ')}; add one to the ticket library`);
+
+			throw new EcsError('NO_PERMISSION', 'ECS - No ticket for this combination of DLC packs is available');
+		}
+
+		return plan.error ? { ticket: null, reason: plan.error } : { ...plan, owned: plan.active };
+	}
+
 	const service = {
 		ERRORS,
 		EcsError,
@@ -1016,7 +1039,9 @@ function create(app) {
 			}
 
 			const platform = device.platform;
-			const found = service.findPurchasableTicket(device, titleId);
+			const itemId = options.itemId === undefined || options.itemId === null || options.itemId === '' ? null : Number(options.itemId);
+			const packs = app.services.dlc.isPackTitle(platform, titleId);
+			const found = packs ? planPacks(device, titleId, itemId) : service.findPurchasableTicket(device, titleId);
 
 			if (!found.ticket) {
 				const reasons = {
@@ -1027,7 +1052,6 @@ function create(app) {
 				throw new EcsError('NO_PERMISSION', reasons[found.reason] || 'ECS - No ticket for this title is available for this console');
 			}
 
-			const itemId = options.itemId === undefined || options.itemId === null || options.itemId === '' ? null : Number(options.itemId);
 			const { item, amount, currency } = service.priceFor(platform, { itemId, titleId, device });
 			const limits = Array.isArray(options.limits) && options.limits.length ? options.limits : (item && Array.isArray(item.limits) ? item.limits : null);
 
@@ -1073,7 +1097,7 @@ function create(app) {
 			}
 
 			// Re-activating a title the device owned before (deleted tickets) is free
-			const previouslyOwned = found.owned;
+			const previouslyOwned = packs ? found.free : found.owned;
 			const coveredByCard = Boolean(ecardCheck && ecardCheck.ecard.type !== 'points');
 			const price = previouslyOwned || coveredByCard ? 0 : amount;
 			const charge = price > 0 && Boolean(settings.get('ecs.chargeBalance'));
@@ -1124,6 +1148,10 @@ function create(app) {
 						source: options.source || 'ecs',
 						notes: options.note || null
 					});
+				}
+
+				if (packs) {
+					purchase = app.services.dlc.assign(purchase, found.ticket, found.indexes);
 				}
 
 				if (charge) {

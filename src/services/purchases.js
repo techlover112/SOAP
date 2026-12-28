@@ -157,6 +157,13 @@ function create(app) {
 				return linked;
 			}
 
+			// A record of DLC packs: only a ticket for the same packs can replace its file
+			if (purchase.pack_indexes) {
+				return db.all('SELECT * FROM tickets WHERE platform = ? AND title_id = ? AND (kind = \'common\' OR ticket_id = ?) ORDER BY kind = \'common\' DESC, id', [
+					purchase.platform, purchase.title_id, purchase.ticket_id
+				]).find(ticket => (purchase.numbered || ticket.ticket_id === purchase.ticket_id) && app.services.dlc.recordAccepts(purchase, ticket)) || null;
+			}
+
 			if (purchase.numbered) {
 				return tickets.findCommon(purchase.platform, purchase.title_id) || null;
 			}
@@ -345,6 +352,11 @@ function create(app) {
 
 				// The device's record of this title can have another ID (a numbered record): its status still counts
 				const own = device ? service.findForTicket(common[0], device.id) : null;
+
+				// DLC sold by pack: a common ticket says which packs a console owns, so it needs a record
+				if (app.services.dlc.isPackTitle(common[0].platform, common[0].title_id)) {
+					return own ? (own.status === 'active' ? serve(own) : refuse(own.status, own)) : refuse('no-record');
+				}
 
 				return own && own.status !== 'active'
 					? refuse(own.status, own)
@@ -567,6 +579,8 @@ function create(app) {
 						continue;
 					}
 
+					app.services.dlc.mergeRecords(own, row);
+
 					if (row.status === 'active' && own.status === 'deleted') {
 						db.run('UPDATE purchases SET status = \'active\', updated_at = ? WHERE id = ?', [now, own.id]);
 						moved++;
@@ -581,7 +595,7 @@ function create(app) {
 
 		/** Link records without a file to a common ticket that was just added (again) to the library. */
 		relinkCommonTicket(ticket) {
-			return db.run(`UPDATE purchases SET ticket_ref = ?, updated_at = ? WHERE ticket_ref IS NULL AND platform = ? AND title_id = ?
+			return db.run(`UPDATE purchases SET ticket_ref = ?, updated_at = ? WHERE ticket_ref IS NULL AND pack_indexes IS NULL AND platform = ? AND title_id = ?
 				AND (numbered = 1 OR ticket_id = ?)`, [ticket.id, Date.now(), ticket.platform, ticket.title_id, ticket.ticket_id]).changes;
 		},
 

@@ -128,7 +128,7 @@ function tmpDir(prefix) {
 }
 
 /** Synthetic version-1 ticket with an RSA-2048 signature block (zeroed). */
-function makeTicket({ ticketId = '1234567890123', titleId = '0005000010101A00', consoleId = 0x12345678, accountId = 0, titleVersion = 0, appendCerts = false } = {}) {
+function makeTicket({ ticketId = '1234567890123', titleId = '0005000010101A00', consoleId = 0x12345678, accountId = 0, titleVersion = 0, appendCerts = false, contentIndexes = null } = {}) {
 	const o = 0x140;
 	const contentIndexSize = 0xAC;
 	const buffer = Buffer.alloc(o + 0x164 + contentIndexSize);
@@ -145,6 +145,23 @@ function makeTicket({ ticketId = '1234567890123', titleId = '0005000010101A00', 
 	buffer.writeUInt16BE(1, o + 0x164);
 	buffer.writeUInt16BE(0x14, o + 0x166);
 	buffer.writeUInt32BE(contentIndexSize, o + 0x168);
+
+	// Content rights (DLC): one type 3 section with one record, first index 0, lowest bit first
+	if (contentIndexes) {
+		const start = o + 0x164;
+		buffer.writeUInt32BE(0x14, start + 8);
+		buffer.writeUInt16BE(1, start + 12);
+		buffer.writeUInt16BE(0x14, start + 14);
+		buffer.writeUInt32BE(0x28, start + 0x14);
+		buffer.writeUInt32BE(1, start + 0x18);
+		buffer.writeUInt32BE(0x84, start + 0x1C);
+		buffer.writeUInt32BE(0x84, start + 0x20);
+		buffer.writeUInt16BE(3, start + 0x24);
+
+		for (const index of contentIndexes) {
+			buffer[start + 0x2C + (index >> 3)] |= 1 << (index & 7);
+		}
+	}
 
 	return appendCerts ? Buffer.concat([buffer, Buffer.alloc(0x700, 0xCC)]) : buffer;
 }

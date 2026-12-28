@@ -10,6 +10,8 @@
 //   PATCH  /cas/<table>/:id (or PUT)          change the given fields
 //   DELETE /cas/<table>/:id                   delete
 //   POST   /cas/items/from-titles             one free item per enabled title without one
+//   GET    /cas/dlc/:titleId                  contents, packs, tickets and uncovered pack combinations
+//   POST   /cas/dlc/:titleId/packs            { packs: [...] } split a DLC title into packs
 //   GET    /cas/titles                        what ListTitles(Ex) lists for a platform
 //   GET    /cas/preview                       response XML for a sample request
 // Validation happens in the CAS service (errors carry status 400 / 404 / 409).
@@ -225,6 +227,19 @@ module.exports = function register(router, app) {
 		app.logger.info(`[WEBUI] ${request.admin.username} created ${result.created.length} ${body.platform} CAS item(s) from the title database (${result.skipped} title(s) already had one)`);
 
 		response.status(result.created.length ? 201 : 200).json({ items: result.created, total: result.created.length, skipped: result.skipped });
+	});
+
+	// ---- DLC packs ---------------------------------------------------------------------------
+
+	router.get('/cas/dlc/:titleId', (request, response) => {
+		response.json(app.services.dlc.describe('wup', request.params.titleId));
+	});
+
+	router.post('/cas/dlc/:titleId/packs', (request, response) => {
+		const items = app.services.dlc.createPacks('wup', request.params.titleId, (request.body || {}).packs);
+		app.logger.info(`[WEBUI] ${request.admin.username} created ${items.length} DLC pack(s) for ${request.params.titleId}`);
+
+		response.status(201).json({ items, total: items.length });
 	});
 
 	// ---- ListTitles view ---------------------------------------------------------------------

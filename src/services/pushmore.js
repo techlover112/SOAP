@@ -2791,7 +2791,8 @@ function create(app) {
 						continue;
 					}
 
-					const ticket = tickets.findCommon('wup', titleId);
+					// DLC sold by pack: the record comes from buying a pack, never from a delivery list
+					const ticket = app.services.dlc.isPackTitle('wup', titleId) ? null : tickets.findCommon('wup', titleId);
 
 					if (!ticket) {
 						result.missing.push(titleId);
@@ -2808,7 +2809,7 @@ function create(app) {
 			}
 
 			if (result.missing.length) {
-				app.logger.warn(`[PUSHMORE] Device ${device.device_id} was advertised title(s) without a common ticket in the ticket library: ${result.missing.join(', ')}`);
+				app.logger.warn(`[PUSHMORE] Device ${device.device_id} was advertised title(s) without a common ticket in the ticket library, or DLC sold by pack that it has not bought: ${result.missing.join(', ')}`);
 			}
 
 			return result;

@@ -525,6 +525,93 @@ function renderContentSets(panel) {
 	mount(panel, sets.element, groups.element);
 }
 
+// ---- DLC packs -----------------------------------------------------------------------------------------
+
+function renderDlc(panel) {
+	const host = h('div');
+	let titleId = '';
+
+	const load = async () => {
+		if (!/^[0-9a-fA-F]{16}$/.test(titleId)) {
+			mount(host, h('p', { class: 'muted' }, 'Enter the 16-digit title ID of a Wii U DLC title (0005000C…).'));
+			return;
+		}
+
+		try {
+			show(await api.get(`cas/dlc/${titleId}`));
+		} catch (error) {
+			mount(host, h('div', { class: 'error-box' }, error.message));
+		}
+	};
+
+	const addPack = async () => {
+		const result = await formDialog({
+			title: `Add a pack of ${titleId}`,
+			fields: [
+				{ name: 'name', label: 'Name', required: true },
+				{ name: 'content_indexes', label: 'Content indexes', mono: true, required: true, placeholder: '18, 19, 20, 21' },
+				{ name: 'price_amount', label: 'Price', placeholder: '0', help: AMOUNT_HELP },
+				{ name: 'item_code', label: 'Item code (sys.ItemCode)' }
+			],
+			onSubmit: values => api.post(`cas/dlc/${titleId}/packs`, { packs: [values] })
+		});
+
+		if (result) {
+			toast('Pack created');
+			await load();
+		}
+	};
+
+	const show = data => {
+		const names = new Map(data.packs.map(pack => [pack.item_id, pack.name || `Item ${pack.item_id}`]));
+		const packNames = ids => ids.map(id => names.get(id)).join(', ') || '—';
+
+		mount(host,
+			data.has_tmd ? null : h('div', { class: 'notice' }, 'The TMD of this title is not in the titles folder, so its contents are unknown.'),
+			section('Packs',
+				h('div', { class: 'toolbar' }, button('Add pack', addPack, 'primary')),
+				table([
+					{ key: 'item_id', label: 'ItemId', render: row => mono(row.item_id) },
+					{ key: 'name', label: 'Name' },
+					{ key: 'content_indexes', label: 'Content indexes', render: row => joinList(row.content_indexes) },
+					{ key: 'size', label: 'Download', render: row => (row.size === null ? '—' : fmt.bytes(row.size)) },
+					{ key: 'price', label: 'Price', render: row => priceText(row.price_amount, row.currency) }
+				], data.packs, { empty: 'No packs yet: the title is sold as a whole.' })),
+			data.packs.length ? section('Tickets needed',
+				h('p', { class: 'muted' }, 'A console that owns several packs needs one ticket that grants exactly those. Purchases without a matching ticket are refused. The server does not create tickets.'),
+				table([
+					{ key: 'items', label: 'Console owns', render: row => packNames(row.items) },
+					{ key: 'content_indexes', label: 'Content indexes', render: row => joinList(row.content_indexes) },
+					{ key: 'common_ticket', label: 'Any console', render: row => yesNo(row.common_ticket, `ticket #${row.common_ticket}`, 'no ticket') },
+					{ key: 'personal_tickets', label: 'Personal tickets', render: row => String(row.personal_tickets) }
+				], data.combinations, { empty: 'Too many packs to list every combination.' })) : null,
+			section('Tickets in the library',
+				table([
+					{ key: 'id', label: '#', render: row => mono(row.id) },
+					{ key: 'kind', label: 'Kind', render: row => badge(row.kind, 'muted') },
+					{ key: 'packs', label: 'Grants', render: row => packNames(row.packs) },
+					{ key: 'indexes', label: 'Content indexes', render: row => joinList(row.indexes) || '—' }
+				], data.tickets, { empty: 'No ticket of this title in the ticket library.' })),
+			section('Contents (from the TMD)',
+				table([
+					{ key: 'index', label: 'Index', render: row => mono(row.index) },
+					{ key: 'folder', label: 'Folder', render: row => mono(row.folder) },
+					{ key: 'size', label: 'Size', render: row => fmt.bytes(row.size) },
+					{ key: 'optional', label: 'Part of a pack', render: row => (row.optional ? (row.items.length ? packNames(row.items) : badge('not assigned', 'muted')) : 'required') }
+				], data.contents, { empty: 'Unknown.' })));
+	};
+
+	mount(panel,
+		section('DLC packs',
+			h('p', { class: 'muted' }, 'All packs of a Wii U game are one title. Split it by content index here to sell the packs separately.'),
+			h('div', { class: 'toolbar' }, searchBox('0005000C…', '', text => {
+				titleId = text;
+				load();
+			}))),
+		host);
+	load();
+}
+
 // ---- eCards ----------------------------------------------------------------------------------------------------------------
 
 const ECARD_ITEM_FIELDS = [
@@ -804,6 +891,7 @@ export default {
 			{ id: 'items', label: 'Items', render: renderItems },
 			{ id: 'titles', label: 'Titles', render: renderTitles },
 			{ id: 'content-sets', label: 'Content sets', render: renderContentSets },
+			{ id: 'dlc', label: 'DLC packs', render: renderDlc },
 			{ id: 'ecards', label: 'eCards', render: renderECards },
 			{ id: 'funds', label: 'Funds & points', render: renderFunds },
 			{ id: 'messages', label: 'Messages', render: renderMessages },

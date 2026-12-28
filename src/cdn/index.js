@@ -27,6 +27,11 @@ function createCdnRouter(app) {
 			return response.sendStatus(404);
 		}
 
+		// DLC sold by pack: its ticket decides which packs a console owns, so it only comes from ECS
+		if (file.toLowerCase() === 'cetk' && app.services.dlc.isPackTitle(platform, normalizedTitleId)) {
+			return response.sendStatus(404);
+		}
+
 		const found = app.titles.resolveCdnFile(platform, normalizedTitleId, file);
 
 		if (found) {

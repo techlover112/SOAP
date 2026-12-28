@@ -46,6 +46,51 @@ function hex(buffer, offset, length) {
 }
 
 /**
+ * Content indexes a version 1 ticket grants (DLC): the type 3 sections of its content index. Each
+ * record is a first index (u32) and a 0x80-byte mask, lowest bit first (Cemu ncrypto.cpp, NUSspli
+ * ticket.c). Sorted; empty when the ticket has no such section or it is malformed.
+ */
+function parseContentRights(ticket, start) {
+	const rights = new Set();
+
+	if (ticket.length < start + 0x14) {
+		return [];
+	}
+
+	const table = start + ticket.readUInt32BE(start + 8);
+	const count = ticket.readUInt16BE(start + 12);
+	const entrySize = ticket.readUInt16BE(start + 14);
+
+	for (let i = 0; i < count && entrySize >= 0x14; i++) {
+		const header = table + i * entrySize;
+
+		if (header + 0x14 > ticket.length) {
+			break;
+		}
+
+		if (ticket.readUInt16BE(header + 16) !== 3 || ticket.readUInt32BE(header + 8) !== 0x84) {
+			continue;
+		}
+
+		const records = start + ticket.readUInt32BE(header);
+		const total = ticket.readUInt32BE(header + 4);
+
+		for (let r = 0; r < total && records + (r + 1) * 0x84 <= ticket.length; r++) {
+			const record = records + r * 0x84;
+			const first = ticket.readUInt32BE(record);
+
+			for (let bit = 0; bit < 0x400 && first + bit <= 0xFFFF; bit++) {
+				if (ticket[record + 4 + (bit >> 3)] & (1 << (bit & 7))) {
+					rights.add(first + bit);
+				}
+			}
+		}
+	}
+
+	return [...rights].sort((a, b) => a - b);
+}
+
+/**
  * Parse a ticket. Accepts a bare ticket or a ticket followed by a certificate
  * chain (as in CDN "cetk" files).
  *
@@ -94,6 +139,8 @@ function parseTicket(buffer) {
 		accountId: buffer.readUInt32BE(o + 0xDC),
 		// Common tickets (used by NUS for system titles) are not tied to a console
 		kind: consoleId === 0 ? 'common' : 'personal',
+		// Content indexes the ticket grants (DLC packs)
+		contentRights: formatVersion === 1 ? parseContentRights(buffer.subarray(0, size), o + 0x164) : [],
 		size,
 		hasCertificates: buffer.length > size
 	};
