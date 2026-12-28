@@ -31,7 +31,7 @@ const fs = require('fs');
 const path = require('path');
 const settingsModule = require('../database/settings');
 const upstream = require('../lib/upstream');
-const { PLATFORMS, PLATFORM_IDS, isPlatform, normalizeTitleId, platformForTitleId, categoryForTitleId } = require('../lib/platforms');
+const { PLATFORMS, PLATFORM_IDS, isPlatform, normalizeTitleId, platformForTitleId, categoryForTitleId, baseTitleId } = require('../lib/platforms');
 const png = require('../lib/png');
 
 // ---- Settings ---------------------------------------------------------------------------
@@ -1117,6 +1117,19 @@ function create(app) {
 			return validateFile(buffer, options);
 		},
 
+		/**
+		 * The title whose icon is used for a title: updates and DLC have no icon data of their own,
+		 * they use the base application's.
+		 */
+		iconTitleId(platform, titleId) {
+			return baseTitleId(checkPlatform(platform), checkTitleId(titleId));
+		},
+
+		/** Title ID a stored icon is found under: the title's own file when there is one, else iconTitleId(). */
+		storedTitleId(platform, titleId, version = null) {
+			return isFile(service.filePath(platform, titleId, version)) ? checkTitleId(titleId) : service.iconTitleId(platform, titleId);
+		},
+
 		/** Read a stored file (exact name). Returns a Buffer or null. */
 		read(platform, titleId, version = null) {
 			const file = service.filePath(platform, titleId, version);
@@ -1125,12 +1138,12 @@ function create(app) {
 		},
 
 		/**
-		 * Validate and store a file as <TITLEID>[-<version>].idbe (atomically).
+		 * Validate and store a file as <TITLEID>[-<version>].idbe (atomically). For an update or DLC
+		 * that is the base title's file.
 		 * Returns { path, file, size, titleId, version }.
 		 */
 		store(platform, titleId, version, buffer) {
-			checkPlatform(platform);
-			const id = checkTitleId(titleId);
+			const id = service.iconTitleId(platform, titleId);
 			const checked = checkVersion(version);
 
 			validateFile(buffer, { platform, titleId: id });
@@ -1272,8 +1285,7 @@ function create(app) {
 		 * status 404 (code "not-found") when the server has no icon for the title.
 		 */
 		async fetchUpstream(platform, titleId, version = null) {
-			checkPlatform(platform);
-			const id = checkTitleId(titleId);
+			const id = service.iconTitleId(platform, titleId);
 			const url = service.upstreamUrl(platform, id, version);
 			const seconds = Number(app.settings.get('idbe.upstreamTimeoutSeconds'));
 			const response = await httpGet(app, url, {
@@ -1308,7 +1320,7 @@ function create(app) {
 		 * Returns { path, file, size, url, titleId, version, names, publisher }.
 		 */
 		async mirror(platform, titleId, version = null) {
-			const id = checkTitleId(titleId);
+			const id = service.iconTitleId(platform, titleId);
 			const checked = checkVersion(version);
 			const { buffer, url, parsed } = await service.fetchUpstream(platform, id, checked);
 			const stored = service.store(platform, id, checked, buffer);
@@ -1364,7 +1376,9 @@ function create(app) {
 		applyNamesToTitleDb(platform, titleId, { version = null, overwrite = true } = {}) {
 			checkPlatform(platform);
 			const id = checkTitleId(titleId);
-			const file = service.findFile(platform, id, version, { fallback: true }) || newestVersionedFile(platform, id);
+			const iconId = service.iconTitleId(platform, id);
+			const file = service.findFile(platform, id, version, { fallback: true })
+				|| service.findFile(platform, iconId, version, { fallback: true }) || newestVersionedFile(platform, iconId);
 
 			if (!file) {
 				throw new IdbeError(`No icon stored for ${id}`, 404, 'not-found');
@@ -1423,14 +1437,14 @@ function create(app) {
 					return;
 				}
 
-				const category = categoryForTitleId(titlePlatform, id);
+				// Updates and DLC share the base application's icon
+				const target = baseTitleId(titlePlatform, id);
+				const category = categoryForTitleId(titlePlatform, target);
 
 				if (!category || category === 'system') {
 					return;
 				}
 
-				// Updates (000x000E) and DLC (000x000C) share the base application's icon
-				const target = category === 'patch' || category === 'aoc' ? `${id.substring(0, 4)}0000${id.substring(8)}` : id;
 				const key = `${titlePlatform}:${target}`;
 
 				if (!seen.has(key)) {
@@ -1486,9 +1500,9 @@ function create(app) {
 					throw new IdbeError('At most 10000 title IDs per batch');
 				}
 
-				const seen = new Set();
+				// Icon title -> target; requested lists the IDs that asked for it (an update and its game share one)
+				const byIcon = new Map();
 				const invalid = [];
-				targets = [];
 
 				for (const raw of titleIds) {
 					const id = normalizeTitleId(raw);
@@ -1499,11 +1513,18 @@ function create(app) {
 						continue;
 					}
 
-					if (!seen.has(`${titlePlatform}:${id}`)) {
-						seen.add(`${titlePlatform}:${id}`);
-						targets.push({ platform: titlePlatform, titleId: id });
+					const iconId = baseTitleId(titlePlatform, id);
+					const key = `${titlePlatform}:${iconId}`;
+					const target = byIcon.get(key) || { platform: titlePlatform, titleId: iconId, requested: [] };
+
+					if (!target.requested.includes(id)) {
+						target.requested.push(id);
 					}
+
+					byIcon.set(key, target);
 				}
+
+				targets = [...byIcon.values()];
 
 				if (invalid.length) {
 					throw new IdbeError(`Invalid title ID(s) or unknown platform: ${invalid.slice(0, 10).join(', ')}${invalid.length > 10 ? '…' : ''}`);
@@ -1661,8 +1682,9 @@ function create(app) {
 
 						if (job.options.applyNames) {
 							try {
-								const applied = service.applyNamesToTitleDb(target.platform, target.titleId, { overwrite: false });
-								result.message = applied.changed ? 'Names added to the title database' : null;
+								const applied = (target.requested || [target.titleId])
+									.map(id => service.applyNamesToTitleDb(target.platform, id, { overwrite: false }));
+								result.message = applied.some(entry => entry.changed) ? 'Names added to the title database' : null;
 							} catch (error) {
 								result.message = `Stored, but the names could not be applied: ${error.message}`;
 							}

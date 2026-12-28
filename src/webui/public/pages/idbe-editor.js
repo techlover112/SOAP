@@ -636,6 +636,8 @@ export async function openIdbeEditor({ config, source, onSaved }) {
 
 		try {
 			const body = buildBody(true);
+			// Updates and DLC use the base title's icon (the server stores it there too)
+			body.titleId = body.titleId.replace(/^(0005|0004)(000E|000C|008C)/i, '$10000');
 			const origin = state.origin;
 			const sameFile = origin.kind === 'stored' && origin.platform === body.platform && origin.titleId === body.titleId
 				&& (origin.version === null || origin.version === undefined ? null : Number(origin.version)) === body.storeVersion;

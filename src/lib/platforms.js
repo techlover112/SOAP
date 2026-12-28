@@ -212,6 +212,27 @@ function categoryForTitleId(platformId, titleId) {
 	return platform.titleTypes[id.substring(0, 8)] || 'system';
 }
 
+// High words of updates and add-on content, which belong to the application with the same low word
+const ADD_ON_HIGH_WORDS = {
+	wup: ['0005000E', '0005000C'],
+	// 0004008C is the 3DS DLC prefix
+	ctr: ['0004000E', '0004000C', '0004008C']
+};
+
+/**
+ * The application an update or DLC belongs to: 0005000E101C6200 -> 00050000101C6200.
+ * Any other title ID is returned as it is; null when invalid.
+ */
+function baseTitleId(platformId, titleId) {
+	const id = normalizeTitleId(titleId);
+
+	if (!id) {
+		return null;
+	}
+
+	return (ADD_ON_HIGH_WORDS[platformId] || []).includes(id.substring(0, 8)) ? `${id.substring(0, 4)}0000${id.substring(8)}` : id;
+}
+
 /**
  * Device type from a SOAP DeviceId (device_id | device_type << 32).
  * Returns a number (4 = 3DS, 5 = Wii U, ...) or null.
@@ -331,6 +352,7 @@ module.exports = {
 	normalizeTitleId,
 	platformForTitleId,
 	categoryForTitleId,
+	baseTitleId,
 	deviceTypeFromDeviceId,
 	consoleIdFromDeviceId,
 	platformForDeviceType,

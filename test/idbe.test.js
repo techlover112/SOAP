@@ -593,6 +593,62 @@ test('HTTP: proxies missing icons from the upstream server, caches them and neve
 	}
 });
 
+test('updates and DLC use the icon of their base title', async () => {
+	const BASE = '00050000101C6200';
+	const PATCH = '0005000E101C6200';
+	const DLC = '0005000C101C6200';
+	const { baseTitleId } = require('../src/lib/platforms');
+	assert.deepEqual([PATCH, DLC, BASE].map(id => baseTitleId('wup', id)), [BASE, BASE, BASE]);
+	assert.equal(baseTitleId('ctr', '0004008C00055D00'), '0004000000055D00');
+	assert.equal(baseTitleId('wup', '000500021012BD01'), '000500021012BD01', 'demos keep their own icon');
+	assert.equal(baseTitleId('wup', '0005001010040100'), '0005001010040100', 'system titles too');
+
+	const t = await startTestApp();
+	const files = { [`/icondata/62/${BASE}.idbe`]: buildIdbe('wup', { titleId: BASE }) };
+	const upstream = await startMockUpstream(serveFiles(files));
+
+	try {
+		const admin = await t.admin();
+		t.app.settings.set('idbe.upstreamWup', upstream.url);
+		assert.equal((await getIcon(t, `${PATCH}.idbe`)).status, 404, 'no icon stored for the base title yet');
+
+		// Proxying asks Nintendo for the base title and stores it once
+		t.app.settings.set('idbe.proxyUpstream', true);
+		assert.ok((await getIcon(t, `${PATCH}.idbe`)).body.equals(files[`/icondata/62/${BASE}.idbe`]));
+		assert.deepEqual(upstream.requests.map(entry => entry.url), [`/icondata/62/${BASE}.idbe`]);
+		assert.deepEqual(fs.readdirSync(path.join(t.titlesDir, 'wup', 'idbe')), [`${BASE}.idbe`]);
+		t.app.settings.set('idbe.proxyUpstream', false);
+
+		// Any update version gets the base icon, even when versioned files are required elsewhere
+		t.app.settings.set('idbe.versionFallback', false);
+		for (const file of [`${DLC}.idbe`, `${PATCH}-16.idbe`, `${PATCH.toLowerCase()}.idbe`]) {
+			assert.equal((await getIcon(t, file)).status, 200, file);
+		}
+
+		assert.equal((await getIcon(t, `${BASE}-16.idbe`)).status, 404);
+
+		// Admin: detail, single download, upload and editor all work on the base title's file
+		assert.equal((await admin.get(`idbe/wup/${PATCH}`)).data.titleId, BASE);
+		assert.equal((await admin.post(`idbe/wup/${PATCH}/mirror`)).data.stored.titleId, BASE);
+		const built = await admin.post('idbe/build', { platform: 'wup', titleId: DLC, names: englishNames('Edited', 'Edited', 'Pub') });
+		assert.equal(built.data.stored.file.split('/').pop(), `${BASE}.idbe`);
+
+		// Deleting takes the ID literally: the game keeps its icon
+		assert.equal((await admin.del(`idbe/wup/${PATCH}`)).status, 404);
+		assert.ok(fs.existsSync(path.join(t.titlesDir, 'wup', 'idbe', `${BASE}.idbe`)));
+
+		// A pasted list with a game, its update and DLC is one download; each gets its name
+		upstream.requests.length = 0;
+		const started = await admin.post('idbe/mirror', { titleIds: [BASE, PATCH, DLC], applyNames: true });
+		const job = await t.app.services.idbe.waitForJob(started.data.job.id);
+		assert.deepEqual([job.total, job.counts.ok, upstream.requests.length], [1, 1, 1]);
+		assert.equal(t.app.db.get('SELECT COUNT(*) AS count FROM titles WHERE name = \'Test Game Deluxe\'').count, 3);
+	} finally {
+		await upstream.close();
+		await t.close();
+	}
+});
+
 // ---- Admin API ----------------------------------------------------------------------------
 
 test('API: authentication, CSRF and input validation', async () => {

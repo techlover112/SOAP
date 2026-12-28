@@ -141,7 +141,7 @@ export default {
 		// One title or a pasted list from Nintendo's (the upstream) servers
 		const fetchDialog = () => {
 			const form = formFields([
-				{ name: 'titleIds', label: 'Title ID(s)', type: 'textarea', rows: 5, required: true, placeholder: '0005000010137D00\n0004000000055D00 …', help: 'One or more 16-digit title IDs (paste a list; anything else on the lines is ignored).' },
+				{ name: 'titleIds', label: 'Title ID(s)', type: 'textarea', rows: 5, required: true, placeholder: '0005000010137D00\n0004000000055D00 …', help: 'One or more 16-digit title IDs (paste a list; anything else on the lines is ignored). Updates and DLC get the icon of their base title.' },
 				{ name: 'platform', label: 'Platform', type: 'select', options: AUTO_PLATFORM, value: '' },
 				{ name: 'version', label: 'Title version (optional, one title only)', type: 'number', min: 0, help: 'Fetches <TITLEID>-<version>.idbe instead of the latest icon.' },
 				{ name: 'skipExisting', label: 'Skip titles that already have an icon (lists only)', type: 'checkbox', value: false },

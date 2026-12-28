@@ -34,7 +34,7 @@ const { pipeline } = require('stream/promises');
 const settingsModule = require('../database/settings');
 const upstream = require('../lib/upstream');
 const { parseTmd, parseTicket } = require('../lib/binary');
-const { PLATFORMS, PLATFORM_IDS, isPlatform, normalizeTitleId, platformForTitleId, categoryForTitleId } = require('../lib/platforms');
+const { PLATFORMS, PLATFORM_IDS, isPlatform, normalizeTitleId, platformForTitleId, categoryForTitleId, baseTitleId } = require('../lib/platforms');
 
 // ---- Settings ---------------------------------------------------------------------------
 
@@ -180,15 +180,12 @@ function expectedH3Size(contentSize) {
 	return Math.max(1, Math.ceil(contentSize / H3_SPAN)) * SHA1_SIZE;
 }
 
-/** Updates (000x000E) and DLC (000x000C) share the base application's icon. */
+/** Title whose icon data is fetched for a title (the base title for updates and DLC); null for system titles. */
 function iconTitleId(platform, titleId) {
-	const category = categoryForTitleId(platform, titleId);
+	const target = baseTitleId(platform, titleId);
+	const category = target && categoryForTitleId(platform, target);
 
-	if (!category || category === 'system') {
-		return null;
-	}
-
-	return category === 'patch' || category === 'aoc' ? `${titleId.substring(0, 4)}0000${titleId.substring(8)}` : titleId;
+	return !category || category === 'system' ? null : target;
 }
 
 function isTlsError(error) {

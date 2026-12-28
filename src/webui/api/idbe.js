@@ -16,6 +16,9 @@
 //   POST   /idbe/:platform/:titleId/mirror         download one icon { version, store }
 //   POST   /idbe/:platform/:titleId/apply-names    copy names to the title database
 //   DELETE /idbe/:platform/:titleId?version=
+//
+// An update or DLC title ID stands for its base title, whose icon it uses. Only DELETE takes the
+// ID literally, so deleting "the update's icon" never removes the game's.
 
 const { HttpError, badRequest, notFound, optionalBool } = require('../http');
 const { PLATFORMS, PLATFORM_IDS, isPlatform, normalizeTitleId } = require('../../lib/platforms');
@@ -276,6 +279,9 @@ module.exports = function register(router, app) {
 		return idbe().parse(buffer, platform, options);
 	};
 
+	/** :titleId of a stored icon, mapped to the base title for updates and DLC. */
+	const storedIdParam = (platform, value, version) => idbe().storedTitleId(platform, titleIdParam(value), version);
+
 	// ---- Listing and configuration ----------------------------------------------------------
 
 	router.get('/idbe', (request, response) => {
@@ -393,7 +399,8 @@ module.exports = function register(router, app) {
 		const storeVersion = versionParam(body.storeVersion);
 		const icon = iconFromBody(body, 'icon', 'Icon');
 		const smallIcon = iconFromBody(body, 'smallIcon', 'Small icon');
-		const titleId = body.titleId === undefined || body.titleId === null || body.titleId === '' ? null : titleIdParam(body.titleId);
+		const titleId = body.titleId === undefined || body.titleId === null || body.titleId === ''
+			? null : idbe().iconTitleId(platform, titleIdParam(body.titleId));
 
 		if (!titleId && !baseFile) {
 			throw badRequest('titleId is required');
@@ -504,8 +511,8 @@ module.exports = function register(router, app) {
 
 	router.get('/idbe/:platform/:titleId', (request, response) => {
 		const platform = platformParam(request.params.platform);
-		const titleId = titleIdParam(request.params.titleId);
 		const version = versionParam(request.query.version);
+		const titleId = storedIdParam(platform, request.params.titleId, version);
 		const buffer = idbe().read(platform, titleId, version);
 
 		if (!buffer) {
@@ -525,8 +532,8 @@ module.exports = function register(router, app) {
 
 	router.get('/idbe/:platform/:titleId/icon.png', (request, response) => {
 		const platform = platformParam(request.params.platform);
-		const titleId = titleIdParam(request.params.titleId);
 		const version = versionParam(request.query.version);
+		const titleId = storedIdParam(platform, request.params.titleId, version);
 		const parsed = parseStored(platform, titleId, version);
 		const image = request.query.size === 'small' ? parsed.smallIcon : parsed.icon;
 
@@ -539,8 +546,8 @@ module.exports = function register(router, app) {
 
 	router.get('/idbe/:platform/:titleId/download', (request, response) => {
 		const platform = platformParam(request.params.platform);
-		const titleId = titleIdParam(request.params.titleId);
 		const version = versionParam(request.query.version);
+		const titleId = storedIdParam(platform, request.params.titleId, version);
 		const buffer = idbe().read(platform, titleId, version);
 
 		if (!buffer) {
@@ -556,7 +563,7 @@ module.exports = function register(router, app) {
 
 	router.put('/idbe/:platform/:titleId', async (request, response) => {
 		const platform = platformParam(request.params.platform);
-		const titleId = titleIdParam(request.params.titleId);
+		const titleId = idbe().iconTitleId(platform, titleIdParam(request.params.titleId));
 		const version = versionParam(request.query.version);
 
 		requireOctetStream(request);
@@ -580,7 +587,7 @@ module.exports = function register(router, app) {
 
 	router.post('/idbe/:platform/:titleId/mirror', async (request, response) => {
 		const platform = platformParam(request.params.platform);
-		const titleId = titleIdParam(request.params.titleId);
+		const titleId = idbe().iconTitleId(platform, titleIdParam(request.params.titleId));
 		const body = request.body || {};
 		const version = versionParam(body.version !== undefined ? body.version : request.query.version);
 		const store = body.store === undefined ? true : optionalBool(body, 'store');

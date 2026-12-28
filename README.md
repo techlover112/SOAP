@@ -88,7 +88,7 @@ titles/
 │   │       ├── 00000000.app
 │   │       ├── 00000000.h3
 │   │       └── ...
-│   └── idbe/                 icon data: <TITLEID>.idbe, <TITLEID>-<version>.idbe
+│   └── idbe/                 icon data: <TITLEID>.idbe, <TITLEID>-<version>.idbe (updates and DLC use the base title's)
 └── ctr/                      3DS (same layout)
 ```
 
