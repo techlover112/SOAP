@@ -2,6 +2,7 @@
 // operator supplied them (personal tickets from their own consoles, common
 // tickets / cetk from Nintendo's CDN), plus the certificate chains sent with them.
 
+import { signatureBadge } from '../signature.js';
 import {
 	api, h, mount, pageHeader, section, table, button, badge, formDialog, confirmDialog, toast, act, fmt, mono,
 	platformBadge, PLATFORM_OPTIONS, searchBox, pager, upload, download, definitionList, loading, errorBox, modal, emptyState
@@ -349,6 +350,7 @@ export default {
 
 		function showTicketsPage(result) {
 			mount(tableHost, table([
+				{ key: 'nintendo_signature', label: 'Nintendo signature', render: ticket => signatureBadge(ticket.nintendo_signature) },
 				{ key: 'ticket_id', label: 'Ticket ID', render: ticket => [mono(ticket.ticket_id), small(ticket.ticket_id_hex)] },
 				{ key: 'title_id', label: 'Title', render: ticket => [
 					ticket.title_name ? h('div', ticket.title_name) : null,
@@ -499,7 +501,8 @@ export default {
 							: h('span', { class: 'muted' }, 'no device with this console ID has contacted the server yet')]] : null,
 						['eShop account ID', parsed.accountId ? mono(parsed.accountId) : null],
 						['Issuer', parsed.issuer ? mono(parsed.issuer) : null],
-						['Signature', parsed.signatureType],
+						['Nintendo signature', [signatureBadge(ticket.nintendo_signature), ' Advisory only. Delivery is unchanged.']],
+						['Signature algorithm', parsed.signatureType],
 						// Strings: definitionList()/h() drop a bare numeric 0
 						['Format version', parsed.formatVersion === undefined ? null : String(parsed.formatVersion)],
 						['CRL versions', parsed.caCrlVersion !== undefined ? `CA ${parsed.caCrlVersion}, signer ${parsed.signerCrlVersion}` : null],

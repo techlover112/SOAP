@@ -9,6 +9,7 @@
 // break their signature): the library has to hold a ticket for each combination, and a purchase
 // without a matching one is refused instead of handing out more packs than were bought.
 
+const { signatureStatus } = require('../lib/ticket-signature');
 const { parseTicket } = require('../lib/binary');
 const { normalizeTitleId, categoryForTitleId } = require('../lib/platforms');
 
@@ -225,6 +226,7 @@ function create(app) {
 				return {
 					id: ticket.id,
 					kind: ticket.kind,
+					nintendo_signature: signatureStatus(ticket.data, platform),
 					ticket_id: ticket.ticket_id,
 					console_id: ticket.console_id,
 					indexes: rights.filter(index => !info || info.tmd.contents.some(content => content.index === index)),
