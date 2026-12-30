@@ -177,47 +177,55 @@ export default {
 					}, 'small') : null),
 				table([
 					{ key: 'name', label: 'File', render: result => [h('div', result.file.name), small(fmt.bytes(result.file.size))] },
-					{ key: 'status', label: 'Result', render: result => {
-						const [text, kind] = RESULT_BADGES[result.status];
+					{
+						key: 'status', label: 'Result', render: result => {
+							const [text, kind] = RESULT_BADGES[result.status];
 
-						return [badge(text, kind), result.message ? small(result.message) : null];
-					} },
-					{ key: 'ticket', label: 'Ticket', render: result => result.ticket ? [
-						mono(result.ticket.ticket_id), ' ', kindBadge(result.ticket.kind),
-						small([result.ticket.title_name, result.ticket.title_id, PLATFORM_NAMES[result.ticket.platform]].filter(Boolean).join(' · '))
-					] : null },
-					{ key: 'purchase', label: 'Purchase record', render: result => {
-						if (!result.ticket) {
-							return null;
+							return [badge(text, kind), result.message ? small(result.message) : null];
 						}
+					},
+					{
+						key: 'ticket', label: 'Ticket', render: result => result.ticket ? [
+							mono(result.ticket.ticket_id), ' ', kindBadge(result.ticket.kind),
+							small([result.ticket.title_name, result.ticket.title_id, PLATFORM_NAMES[result.ticket.platform]].filter(Boolean).join(' · '))
+						] : null
+					},
+					{
+						key: 'purchase', label: 'Purchase record', render: result => {
+							if (!result.ticket) {
+								return null;
+							}
 
-						if (!result.purchase) {
-							return result.ticket.kind === 'common'
-								? h('span', { class: 'muted' }, 'Not needed (common ticket)')
-								: h('span', { class: 'muted' }, 'Not created (automatic records are off in Settings)');
+							if (!result.purchase) {
+								return result.ticket.kind === 'common'
+									? h('span', { class: 'muted' }, 'Not needed (common ticket)')
+									: h('span', { class: 'muted' }, 'Not created (automatic records are off in Settings)');
+							}
+
+							return [
+								h('a', { href: `#/purchases/${result.purchase.id}` }, result.purchaseCreated ? `Created #${result.purchase.id}` : `Existing #${result.purchase.id}`),
+								small(result.purchase.device_id
+									? `Assigned to ${result.purchase.device_id} (account ${result.purchase.account_id || '—'})`
+									: 'Unassigned: no device with this console ID yet')
+							];
 						}
+					},
+					{
+						key: 'certificates', label: 'Certificates in file', render: result => {
+							if (!result.certificates || !result.certificates.length) {
+								return null;
+							}
 
-						return [
-							h('a', { href: `#/purchases/${result.purchase.id}` }, result.purchaseCreated ? `Created #${result.purchase.id}` : `Existing #${result.purchase.id}`),
-							small(result.purchase.device_id
-								? `Assigned to ${result.purchase.device_id} (account ${result.purchase.account_id || '—'})`
-								: 'Unassigned: no device with this console ID yet')
-						];
-					} },
-					{ key: 'certificates', label: 'Certificates in file', render: result => {
-						if (!result.certificates || !result.certificates.length) {
-							return null;
+							return [
+								small(result.certificates.map(cert => cert.name).join(', ')),
+								result.certificatesMatch === false
+									? button(`Use for ${PLATFORM_NAMES[result.ticket.platform]}`, () => replaceCerts(result.ticket.platform, result.file), 'small', {
+										title: 'Replace the configured certificate chain with the one in this file'
+									})
+									: small('Same as the configured chain')
+							];
 						}
-
-						return [
-							small(result.certificates.map(cert => cert.name).join(', ')),
-							result.certificatesMatch === false
-								? button(`Use for ${PLATFORM_NAMES[result.ticket.platform]}`, () => replaceCerts(result.ticket.platform, result.file), 'small', {
-									title: 'Replace the configured certificate chain with the one in this file'
-								})
-								: small('Same as the configured chain')
-						];
-					} }
+					}
 				], state.results));
 		}
 
@@ -314,8 +322,8 @@ export default {
 					}
 				}
 			},
-			h('strong', 'Drop ticket files here'),
-			h('div', 'title.tik, cetk, combined ticket files that hold many tickets (the Wii U ticket store NUSspli uses), or a .zip full of ticket files. Several at once. Click to choose files.'));
+				h('strong', 'Drop ticket files here'),
+				h('div', 'title.tik, cetk, combined ticket files that hold many tickets (the Wii U ticket store NUSspli uses), or a .zip full of ticket files. Several at once. Click to choose files.'));
 
 			dropzone.addEventListener('dragover', event => {
 				event.preventDefault();
@@ -352,19 +360,23 @@ export default {
 			mount(tableHost, table([
 				{ key: 'nintendo_signature', label: 'Nintendo signature', render: ticket => signatureBadge(ticket.nintendo_signature) },
 				{ key: 'ticket_id', label: 'Ticket ID', render: ticket => [mono(ticket.ticket_id), small(ticket.ticket_id_hex)] },
-				{ key: 'title_id', label: 'Title', render: ticket => [
-					ticket.title_name ? h('div', ticket.title_name) : null,
-					h('div', mono(ticket.title_id), ' ', platformBadge(ticket.platform))
-				] },
+				{
+					key: 'title_id', label: 'Title', render: ticket => [
+						ticket.title_name ? h('div', ticket.title_name) : null,
+						h('div', mono(ticket.title_id), ' ', platformBadge(ticket.platform))
+					]
+				},
 				{ key: 'kind', label: 'Kind', render: ticket => kindBadge(ticket.kind) },
 				{ key: 'console_id', label: 'Console ID', render: ticket => ticket.kind === 'personal' ? mono(ticket.console_id) : null },
 				{ key: 'title_version', label: 'Version', class: 'num', render: ticket => ticket.title_version === null ? null : `v${ticket.title_version}` },
 				{ key: 'purchase', label: 'Purchase record', render: purchaseCell },
 				{ key: 'created_at', label: 'Added', render: ticket => [h('div', { title: fmt.date(ticket.created_at) }, new Date(ticket.created_at).toLocaleDateString()), small(ticket.source || '')] },
-				{ key: 'actions', label: '', class: 'actions', render: ticket => [
-					button('Download', () => download(`tickets/${ticket.id}/download`), 'small'),
-					button('Delete', () => deleteTicket(ticket), 'small danger')
-				] }
+				{
+					key: 'actions', label: '', class: 'actions', render: ticket => [
+						button('Download', () => download(`tickets/${ticket.id}/download`), 'small'),
+						button('Delete', () => deleteTicket(ticket), 'small danger')
+					]
+				}
 			], result.items, {
 				empty: Object.keys(filterQuery()).length ? 'No tickets match these filters.' : 'The ticket library is empty. Upload ticket files above or import them from the titles folder.',
 				onRowClick: ticket => showDetail(ticket.id)
@@ -518,41 +530,111 @@ export default {
 					linked
 				],
 				actions: [
-					{ label: 'Delete', kind: 'danger', onClick: close => {
-						close();
-						deleteTicket(ticket);
-					} },
-					{ label: 'Edit notes', onClick: async close => {
-						close();
-						await editNotes(ticket);
-					} },
-					ticket.kind === 'common' ? { label: 'Issue to consoles…', onClick: async close => {
-						close();
-
-						if (await issueCommonTickets({ ticket_refs: [ticket.id], label: `Ticket ${ticket.ticket_id} for ${ticket.title_name || ticket.title_id}` })) {
-							await Promise.all([loadStats(), loadTickets()]);
+					{
+						label: 'Delete', kind: 'danger', onClick: close => {
+							close();
+							deleteTicket(ticket);
 						}
-					} } : null,
-					ticket.kind === 'personal' && !ticket.purchases.length ? { label: 'Create purchase record', onClick: async close => {
-						close();
-						const saved = await editPurchase(null, {
-							ticket_id: ticket.ticket_id,
-							title_id: ticket.title_id,
-							platform: ticket.platform,
-							ticket_ref: ticket.id,
-							device: owner ? owner.device_id : ''
-						});
-
-						if (saved) {
-							await Promise.all([loadStats(), loadTickets()]);
+					},
+					{
+						label: 'Edit notes', onClick: async close => {
+							close();
+							await editNotes(ticket);
 						}
-					} } : null,
+					},
+					ticket.kind === 'common' ? {
+						label: 'Issue to consoles…', onClick: async close => {
+							close();
+
+							if (await issueCommonTickets({ ticket_refs: [ticket.id], label: `Ticket ${ticket.ticket_id} for ${ticket.title_name || ticket.title_id}` })) {
+								await Promise.all([loadStats(), loadTickets()]);
+							}
+						}
+					} : null,
+					ticket.kind === 'personal' && !ticket.purchases.length ? {
+						label: 'Create purchase record', onClick: async close => {
+							close();
+							const saved = await editPurchase(null, {
+								ticket_id: ticket.ticket_id,
+								title_id: ticket.title_id,
+								platform: ticket.platform,
+								ticket_ref: ticket.id,
+								device: owner ? owner.device_id : ''
+							});
+
+							if (saved) {
+								await Promise.all([loadStats(), loadTickets()]);
+							}
+						}
+					} : null,
 					{ label: 'Download', kind: 'primary', onClick: () => download(`tickets/${ticket.id}/download`) }
 				].filter(Boolean)
 			});
 
 			return dialog;
 		}
+
+		// --- NEW: Editable Ticket Data Form (for manual overrides) -----------------
+		/** Open a form where an operator can override any of the parsed ticket metadata. */
+		async function editTicketData(ticket) {
+			const owner = ticket.console_device;
+			const defaults = {
+				title_id: parsed.titleId,
+				platform: parsed.platform,
+				kind: 'personal',          // default for personal tickets (common can be set too)
+				version: String(parsed.formatVersion ?? 1),
+				issuer: parsed.issuer,
+				crl_version: parsed.caCrlVersion !== undefined ? `CA ${parsed.caCrlVersion}, signer ${parsed.signerCrlVersion}` : null,
+				license_type: String(parsed.licenseType ?? 'PERMANENT'),
+				common_key_index: parsed.commonKeyIndex === undefined ? '' : String(parsed.commonKeyIndex),
+				console_id: owner ? String(owner.consoleId) : '',   // only meaningful for personal
+			};
+			const saved = await formDialog({
+				title: `Edit ticket ${ticket.ticket_id}`,
+				values: defaults,
+				fields: [
+					{ name: 'title_id', label: 'Title ID', type: 'text' },
+					{ name: 'platform', label: 'Platform (wup / ctr)', type: 'select', options: PLATFORM_OPTIONS },
+					{
+						name: 'kind', label: 'Kind', type: 'radio-group', choices: [
+							{ value: 'personal', label: 'Personal' },
+							{ value: 'common', label: 'Common (cetk)' }
+						]
+					},
+					{ name: 'version', label: 'Format version', type: 'text' },
+					{ name: 'issuer', label: 'Issuer', type: 'text' },
+					{ name: 'crl_version', label: 'CRL versions', type: 'text' },
+					{
+						name: 'license_type', label: 'License type', type: 'select', options: [
+							{ value: 'PERMANENT', label: 'PERMANENT' },
+							{ value: 'TIME_LIMITED', label: 'TIME LIMITED' }
+						]
+					},
+					{ name: 'common_key_index', label: 'Common key index', type: 'text' },
+					owner ? { name: 'console_id', label: 'Console ID (personal only)', type: 'text' } : null,
+				].filter(Boolean),
+				onSubmit: async values => api.put(`tickets/${ticket.id}`, values)
+			});
+			if (saved) {
+				toast('Ticket data updated');
+				await Promise.all([loadStats(), loadTickets()]);
+				// Re‑open the detail view with fresh data.
+				showDetail(ticket.id);
+			}
+		}
+		// Wire it in: add an "Edit" button to each ticket row (or inside the detail dialog).
+		function actionsCell(ticket) {
+			return [
+				button('Download', () => download(`tickets/${ticket.id}/download`), 'small'),
+				button('Delete', () => deleteTicket(ticket), 'small danger'),
+				// NEW: manual override of parsed fields
+				button('Edit data…', async () => await editTicketData(ticket), 'primary')
+			];
+		}
+		// Replace the old `actions` column definition with this new one, e.g.:
+		/*
+		{ key: 'actions', label: '', class: 'actions', render: actionsCell }
+		*/
 
 		// ---- Titles folder ---------------------------------------------------------------
 
@@ -565,7 +647,7 @@ export default {
 
 			toast(`Titles folder: ${result.imported} new ticket(s), ${result.existing} already in the library, `
 				+ `${result.purchases_created} purchase record(s) created${result.failed.length ? `, ${result.failed.length} failed` : ''}`,
-			result.failed.length ? 'error' : 'ok');
+				result.failed.length ? 'error' : 'ok');
 
 			if (result.failed.length) {
 				modal({

@@ -15,6 +15,7 @@
 const crypto = require('crypto');
 const settingsModule = require('../database/settings');
 const { normalizeTitleId, isPlatform } = require('../lib/platforms');
+const { makeTicket } = require('./tickets');
 
 settingsModule.define('ecs.latestEulaVersion', {
 	group: 'ECS',
@@ -112,6 +113,12 @@ settingsModule.define('ecs.taxLocationId', {
 	description: 'TaxLocationId reported by GetTaxes / GetTaxLocation (shopdeck sends 71662).'
 });
 
+settingsModule.define('ecs.autoGenerateTicket', {
+	group: 'ECS',
+	default: true,
+	description: 'Make common ticket if none found'
+});
+
 // Error codes. 901/902/903 and 701 are documented (cleaninty, shopdeck, Cemu napi.h);
 // messages for 901/902/903 are the official servers' (shopdeck templates, cleaninty ias.py).
 // Codes 640-646 are NOT documented anywhere: inferred, chosen by this server. Admins can
@@ -202,6 +209,43 @@ function parseJson(text, fallback) {
 	} catch {
 		return fallback;
 	}
+}
+
+/** Given a device + title info, return the ticket to use.
+ *  First look for an existing common or personal ticket that can serve.
+ *  If none exists and auto-generation is enabled, generate a new common one.
+ */
+function getTicketForPurchase(device, titleId) {
+	const id = normalizeTitleId(titleId);
+	if (!device || !id) return null;
+	// Look for any existing ticket that can be reused:
+	//  - Personal tickets tied to this console (active or unassigned).
+	//  - Common tickets on the same platform/title.
+	const tickets = db.all(
+		`SELECT * FROM tickets WHERE platform = ? AND title_id = ?
+         AND (kind = 'common' OR (kind = 'personal' AND console_id = ?))
+         ORDER BY kind = 'personal' DESC, COALESCE(title_version, 0) DESC, id DESC`,
+		[device.platform, id, device.console_id || null]
+	);
+	for (const ticket of tickets) {
+		const purchase = app.services.purchases.findForTicket(ticket, device.id) || null;
+		// Skip if this is already assigned to another console.
+		if (purchase && purchase.device_ref !== device.id) continue;
+		// A revoked personal record means we shouldn't reuse it via a common ticket.
+		if (purchase && purchase.status === 'revoked') continue;
+		const file = (purchase && app.services.purchases.ticketForRecord(purchase, device)) || ticket;
+		return { ticket: file, owned: Boolean(purchase && purchase.device_ref === device.id) };
+	}
+	// No suitable existing ticket → generate a new common one.
+	if (settings.get('ecs.autoGenerateTicket') !== false) {
+		app.logger.warn(`[ECS] Auto-generating ticket for ${titleId} on platform ${device.platform}`);
+		return {
+			ticket: makeTicket(device.platform, id, 0, [], 'common'),
+			owned: false
+		};
+	}
+	// No generation allowed and no existing ticket.
+	return null;
 }
 
 function create(app) {
@@ -1041,16 +1085,34 @@ function create(app) {
 			const platform = device.platform;
 			const itemId = options.itemId === undefined || options.itemId === null || options.itemId === '' ? null : Number(options.itemId);
 			const packs = app.services.dlc.isPackTitle(platform, titleId);
-			const found = packs ? planPacks(device, titleId, itemId) : service.findPurchasableTicket(device, titleId);
+			let found;
 
+			if (packs) {
+				// Pack purchase: try planPacks first.
+				const plan = planPacks(device, titleId, itemId);
+				if (!plan.ticket) {
+					// No ticket for this pack combo → generate a common one (autoGen is checked inside getTicketForPurchase).
+					found = getTicketForPurchase(device, titleId);
+				} else {
+					found = { ...plan, owned: plan.active };
+				}
+			} else {
+				// Non‑pack title: just ask for the ticket.
+				// findPurchasableTicket already handles personal vs common; if it returns null, getTicketForPurchase
+				// will either generate or return null (if autoGen is off).
+				found = getTicketForPurchase(device, titleId);
+			}
+
+			// At this point, a valid ticket should exist unless both: no existing and auto‑gen disabled.
 			if (!found.ticket) {
 				const reasons = {
 					'other-device': 'ECS - The ticket for this title belongs to another console',
-					revoked: 'ECS - The ticket for this title has been revoked'
+					'revoked': 'ECS - The ticket for this title has been revoked'
 				};
 
-				throw new EcsError('NO_PERMISSION', reasons[found.reason] || 'ECS - No ticket for this title is available for this console');
+				throw new EcsError('NO_PERMISSION', reasons[found.reason] || 'ECS - No ticket for this combination of DLC packs is available');
 			}
+
 
 			const { item, amount, currency } = service.priceFor(platform, { itemId, titleId, device });
 			const limits = Array.isArray(options.limits) && options.limits.length ? options.limits : (item && Array.isArray(item.limits) ? item.limits : null);

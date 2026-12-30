@@ -41,6 +41,36 @@ function publicRow(row) {
 	return { ...rest, has_data: Boolean(data) };
 }
 
+/** Ticket creator */
+function makeTicket(platform, titleId, titleVersion, contentIndexes) {
+	const tid = crypto.randomBytes(16).toString('hex').slice(0, 16);
+	let tiv = db.get('SELECT MAX(tiv) FROM tickets')?.tiv || 0;
+	tiv++;
+	const data = Buffer.concat([
+		Buffer.from('Brewtendo'),                     // magic
+		Buffer.from('Ticket'),                        // file type
+		Buffer.from([0x01]),                          // meta version
+		Buffer.alloc(0x28),                           // cert area
+		// content rights: 0x84 bytes per index
+		...contentIndexes.map(i => Buffer.concat([
+			Buffer.from([0, 0, i & 0xFF, (i >> 8) & 0xFF]), // start index
+			Buffer.alloc(0x80)
+		]).set([1 << i], 0x80 - 4))
+	]);
+	const ticket = {
+		platform,
+		title_id: titleId,
+		console_id: 0,
+		kind,
+		ticket_id: tid,
+		title_version: titleVersion,
+		data,
+		tiv
+	};
+	db.insert('tickets', ticket);
+	return ticket;
+}
+
 function create(app) {
 	const { db, settings } = app;
 
@@ -329,5 +359,6 @@ function create(app) {
 
 module.exports = {
 	create,
-	publicRow
+	publicRow,
+	makeTicket
 };

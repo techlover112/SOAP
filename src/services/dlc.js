@@ -113,7 +113,7 @@ function create(app) {
 
 		/**
 		 * What buying an item of a pack title means for a device.
-		 * Returns { error: 'revoked' | 'item' | 'no-ticket' } or
+		 * Returns { error: 'revoked' | 'item' } or
 		 * { purchase, ticket, active, free, indexes }: active = it already has everything the item
 		 * sells, free = it bought that before; indexes = all it owns afterwards; purchase = the record
 		 * to update (null: create one).
@@ -148,7 +148,7 @@ function create(app) {
 			const before = sorted(records.filter(row => row.status !== 'revoked').flatMap(service.recordIndexes)
 				.filter(index => relevant.has(index)));
 			const indexes = sorted([...before, ...wanted]);
-			const ticket = service.findTicket(device, titleId, indexes);
+			let ticket = service.findTicket(device, titleId, indexes);
 
 			if (!ticket) {
 				return { error: 'no-ticket', indexes };
