@@ -2,7 +2,9 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { startTestApp, makeTicket, DEVICE_IDS } = require('./helpers');
+const fs = require('fs');
+const path = require('path');
+const { startTestApp, makeTicket, makeTmd, DEVICE_IDS } = require('./helpers');
 
 const DEMO = '000500021012BD01';
 const GAME = '0005000010101A00';
@@ -47,7 +49,7 @@ test('polling Pushmore gives the console records before its next ticket list', a
 	const generated = services.tickets.findCommon('wup', GENERATED_TITLE);
 	assert.ok(generated);
 	assert.equal(generated.source, 'generated');
-	assert.deepEqual(ticketIds.sort(), ['11.0', '12.0', `${generated.ticket_id}.0`], 'device and country lists');
+	assert.deepEqual(ticketIds.sort(), ['11.0', '12.0', `${generated.ticket_id}.0`].sort(), 'device and country lists');
 	assert.equal(services.purchases.findByTicketId('11').source, 'pushmore');
 
 	// The next request in NIM's sequence serves the common ticket
@@ -62,7 +64,7 @@ test('polling Pushmore gives the console records before its next ticket list', a
 	const record = services.purchases.findByTicketId('11');
 	app.app.db.run('UPDATE purchases SET status = \'revoked\' WHERE id = ?', [record.id]);
 	await poll(1);
-	assert.deepEqual((await tivs(device)).sort(), ['12.0', `${generated.ticket_id}.0`]);
+	assert.deepEqual((await tivs(device)).sort(), ['12.0', `${generated.ticket_id}.0`].sort());
 	assert.equal(app.app.db.get('SELECT COUNT(*) AS count FROM purchases').count, 3);
 
 	// A title added later arrives with the next poll, also through GetAccountStatus
@@ -70,7 +72,7 @@ test('polling Pushmore gives the console records before its next ticket list', a
 	services.pushmore.bulkAddTitles(list.id, { titles: ['0005000010103300'] });
 	services.pushmore.publish(list.id);
 	await poll(1);
-	assert.deepEqual((await tivs(device, 'GetAccountStatus')).sort(), ['12.0', '13.0', `${generated.ticket_id}.0`]);
+	assert.deepEqual((await tivs(device, 'GetAccountStatus')).sort(), ['12.0', '13.0', `${generated.ticket_id}.0`].sort());
 });
 
 test('Pushmore skips generating a common ticket when ECS auto-generation is off', async t => {
@@ -84,6 +86,43 @@ test('Pushmore skips generating a common ticket when ECS auto-generation is off'
 
 	assert.equal(services.tickets.findCommon('wup', GENERATED_TITLE), undefined);
 	assert.equal(app.app.db.get('SELECT COUNT(*) AS count FROM purchases WHERE device_ref = ? AND title_id = ?', [device.id, GENERATED_TITLE]).count, 0);
+});
+
+test('Pushmore creates a ticket and purchase record for the advertised DLC pack rights', async t => {
+	const { app, services, addDevice, tivs, poll } = await setup(t);
+	const device = addDevice(DEVICE_IDS.wup);
+	const titleId = '0005000C10123400';
+	const indexes = [18, 19];
+	const folder = path.join(app.titlesDir, 'wup', 'aoc', titleId);
+	const contents = Array.from({ length: 26 }, (_, index) => ({ id: index, index, type: 0x6003, size: 1000 }));
+
+	fs.mkdirSync(folder, { recursive: true });
+	fs.writeFileSync(path.join(folder, 'title.tmd'), makeTmd({ titleId, contents }));
+	const admin = await app.admin();
+	const packs = await admin.post(`cas/dlc/${titleId}/packs`, {
+		packs: [{ name: 'Pack', content_indexes: indexes, price_amount: '799' }]
+	});
+
+	assert.equal(packs.status, 201);
+	assert.equal(services.dlc.isPackTitle('wup', titleId), true);
+
+	const list = services.pushmore.createList({ kind: 'device', list_id: 20, name: 'DLC pack' });
+	services.pushmore.createTask(list.id, { title_id: titleId, add_on_indices: indexes });
+	services.pushmore.publish(list.id);
+	app.app.settings.set('pushmore.defaultDeviceList', 20);
+
+	await poll(3);
+	await tivs(device);
+
+	const ticket = services.tickets.findCommon('wup', titleId);
+	const purchase = app.app.db.get('SELECT * FROM purchases WHERE device_ref = ? AND title_id = ?', [device.id, titleId]);
+
+	assert.ok(ticket);
+	assert.equal(ticket.source, 'generated');
+	assert.deepEqual(services.dlc.ticketIndexes(ticket), indexes);
+	assert.equal(purchase.source, 'pushmore');
+	assert.deepEqual(JSON.parse(purchase.pack_indexes), indexes);
+	assert.deepEqual(await tivs(device), [`${ticket.ticket_id}.0`]);
 });
 
 test('no guessing between consoles; linked consoles always work; the setting turns it off', async t => {

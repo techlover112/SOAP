@@ -179,7 +179,7 @@ settingsModule.define('pushmore.autoLinkDevices', {
 settingsModule.define('pushmore.autoCreateRecords', {
 	group: 'Pushmore',
 	default: true,
-	description: 'Before a console gets its ticket list from ECS, give it a purchase record for every title in the Pushmore lists it was just advertised, using the common ticket in the ticket library or generating one when ecs.autoGenerateTicket is on. Titles it already has a record for (also a revoked or deleted one) are left alone.'
+	description: 'Before a console gets its ticket list from ECS, give it a purchase record for every title in the Pushmore lists it was just advertised, using a common ticket in the ticket library or generating one when ecs.autoGenerateTicket is on. DLC pack tasks need add-on indices to identify their pack rights. Titles it already has a record for (also a revoked or deleted one) are left alone.'
 });
 
 settingsModule.define('pushmore.autoLinkWindowSeconds', {
@@ -2768,6 +2768,7 @@ function create(app) {
 
 			const { purchases, tickets } = app.services;
 			const titles = new Map();
+			const dlc = app.services.dlc;
 
 			for (const entry of consolesForEcs(device, ip)) {
 				for (const kind of ['device', 'country']) {
@@ -2778,25 +2779,54 @@ function create(app) {
 						: null;
 
 					for (const task of snapshot ? parse(snapshot.xml).lists.flatMap(item => item.tasks) : []) {
-						if (!task.is_dummy && !titles.has(task.title_id)) {
-							titles.set(task.title_id, `Pushmore ${kind} list ${list.list_id}, revision ${revision}`);
+						if (!task.is_dummy) {
+							let advertised = titles.get(task.title_id);
+
+							if (!advertised) {
+								advertised = {
+									notes: `Pushmore ${kind} list ${list.list_id}, revision ${revision}`,
+									addOnIndices: new Set()
+								};
+								titles.set(task.title_id, advertised);
+							}
+
+							for (const index of task.add_on_indices || []) {
+								advertised.addOnIndices.add(index);
+							}
 						}
 					}
 				}
 			}
 
 			db.transaction(() => {
-				for (const [titleId, notes] of titles) {
+				for (const [titleId, advertised] of titles) {
 					if (db.get('SELECT 1 AS found FROM purchases WHERE device_ref = ? AND platform = \'wup\' AND title_id = ?', [device.id, titleId])) {
 						continue;
 					}
 
-					// DLC sold by pack: the record comes from buying a pack, never from a delivery list
-					const isPack = app.services.dlc.isPackTitle('wup', titleId);
-					let ticket = isPack ? null : tickets.findCommon('wup', titleId);
+					const isPack = dlc.isPackTitle('wup', titleId);
+					const packIndexes = [...advertised.addOnIndices].sort((a, b) => a - b);
+					let ticket;
 
-					if (!ticket && !isPack && settings.get('ecs.autoGenerateTicket') !== false) {
-						ticket = tickets.makeTicket('wup', titleId, 0, [], 'common');
+					if (isPack) {
+						const soldIndexes = dlc.soldIndexes('wup', titleId);
+						const validPackIndexes = packIndexes.length && packIndexes.every(index => soldIndexes.includes(index));
+
+						if (validPackIndexes) {
+							ticket = db.all(`SELECT * FROM tickets WHERE platform = 'wup' AND title_id = ? AND kind = 'common'
+								ORDER BY COALESCE(title_version, 0) DESC, id DESC`, [titleId])
+								.find(candidate => dlc.ticketMatches(candidate, packIndexes, soldIndexes));
+
+							if (!ticket && settings.get('ecs.autoGenerateTicket') !== false) {
+								ticket = tickets.makeTicket('wup', titleId, 0, packIndexes, 'common');
+							}
+						}
+					} else {
+						ticket = tickets.findCommon('wup', titleId);
+
+						if (!ticket && settings.get('ecs.autoGenerateTicket') !== false) {
+							ticket = tickets.makeTicket('wup', titleId, 0, [], 'common');
+						}
 					}
 
 					if (!ticket) {
@@ -2804,7 +2834,16 @@ function create(app) {
 						continue;
 					}
 
-					purchases.createFromTicket(ticket, { device_ref: device.id, source: 'pushmore', notes });
+					const { purchase } = purchases.createFromTicket(ticket, {
+						device_ref: device.id,
+						source: 'pushmore',
+						notes: advertised.notes
+					});
+
+					if (isPack) {
+						dlc.assign(purchase, ticket, packIndexes);
+					}
+
 					result.created.push(titleId);
 				}
 			});
@@ -2814,7 +2853,7 @@ function create(app) {
 			}
 
 			if (result.missing.length) {
-				app.logger.warn(`[PUSHMORE] Device ${device.device_id} was advertised title(s) without a common ticket in the ticket library, or DLC sold by pack that it has not bought: ${result.missing.join(', ')}`);
+				app.logger.warn(`[PUSHMORE] Device ${device.device_id} was advertised title(s) without a common ticket in the ticket library, or DLC tasks without matching pack rights (set add-on indices): ${result.missing.join(', ')}`);
 			}
 
 			return result;
