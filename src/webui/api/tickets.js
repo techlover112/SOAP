@@ -20,6 +20,7 @@
 
 const { HttpError, badRequest, notFound, optionalString, intParam, pagination, updateRow } = require('../http');
 const { isZip, ZipError } = require('../../lib/zip');
+const { signatureStatus } = require('../../lib/ticket-signature');
 const { parseTicket, parseCertificates, BinaryFormatError } = require('../../lib/binary');
 const { normalizeTitleId, platformForTitleId, isPlatform, getPlatform, PLATFORM_IDS } = require('../../lib/platforms');
 const { ticketIdHex, ticketIdSearchValues, deviceSummary } = require('./purchases');
@@ -31,7 +32,7 @@ const MAX_TICKET_FILE_SIZE = 64 * 1024 * 1024;
 
 // Linked purchase record: a personal ticket has one, a common ticket any number (purchase_count).
 // The join picks one of them (linked and active first), so it adds at most one row.
-const SELECT_COLUMNS = `t.id, t.platform, t.ticket_id, t.title_id, t.title_version, t.console_id, t.account_id, t.kind,
+const SELECT_COLUMNS = `t.data AS signature_input, t.id, t.platform, t.ticket_id, t.title_id, t.title_version, t.console_id, t.account_id, t.kind,
 	t.format_version, t.size, t.sha256, t.source, t.notes, t.created_at,
 	ti.name AS title_name,
 	p.id AS purchase_id, p.status AS purchase_status, p.device_ref AS purchase_device_ref, p.ticket_ref AS purchase_ticket_ref,
@@ -89,11 +90,12 @@ function decorate(row) {
 	const {
 		purchase_id: purchaseId, purchase_status: status, purchase_device_ref: deviceRef, purchase_ticket_ref: ticketRef,
 		purchase_device_id: deviceId, purchase_account_id: accountId, purchase_device_console_id: deviceConsoleId,
-		purchase_serves: serves, ...ticket
+		purchase_serves: serves, signature_input: bytes, ...ticket
 	} = row;
 
 	return {
 		...ticket,
+		nintendo_signature: signatureStatus(bytes, ticket.platform),
 		ticket_id_hex: ticketIdHex(ticket.ticket_id),
 		purchase: purchaseId ? {
 			id: purchaseId,

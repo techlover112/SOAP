@@ -194,3 +194,36 @@ test('without a TMD the title cannot be split', async t => {
 	const { split } = await setup(t, { tmd: false });
 	assert.equal(split.status, 400);
 });
+
+test('signature badges are advisory, stored bytes stay private', async t => {
+	const { admin, split, buy, tivs, fetchTicket, files } = await setup(t, { tickets: ALL });
+	const report = (await admin.get(`cas/dlc/${DLC}`)).data;
+	const ticket = report.tickets[0];
+
+	assert.equal(ticket.nintendo_signature, 'unsigned');
+	const detail = (await admin.get(`tickets/${ticket.id}`)).data;
+
+	assert.equal(detail.nintendo_signature, 'unsigned');
+	assert.equal(detail.signature_input, undefined);
+	assert.equal((await buy(split.data.items[0].item_id)).body.ErrorCode, '0');
+	assert.deepEqual(await fetchTicket((await tivs())[0].split('.')[0]), files.one);
+});
+
+test('verify bundled signer certificates and distinguish altered, unsupported and empty signatures', () => {
+	const { signatureStatus, publicKey, verifyBlock } = require('../src/lib/ticket-signature');
+	const { parseCertificates } = require('../src/lib/binary');
+
+	for (const [platform, chain] of Object.entries(require('../src/lib/certs'))) {
+		const [ca, xs] = chain.map(cert => parseCertificates(Buffer.from(cert, 'base64'))[0]);
+
+		assert.ok(verifyBlock(xs.data, publicKey(ca)));
+		const sample = makeTicket({ titleId: DLC });
+
+		assert.equal(signatureStatus(sample, platform), 'unsigned');
+		sample[4] = 1;
+		assert.equal(signatureStatus(sample, platform), 'invalid');
+		sample[0x140] = 0;
+		assert.equal(signatureStatus(sample, platform), 'unknown');
+		assert.equal(signatureStatus(Buffer.alloc(0), platform), 'unknown');
+	}
+});

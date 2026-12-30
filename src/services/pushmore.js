@@ -179,7 +179,7 @@ settingsModule.define('pushmore.autoLinkDevices', {
 settingsModule.define('pushmore.autoCreateRecords', {
 	group: 'Pushmore',
 	default: true,
-	description: 'Before a console gets its ticket list from ECS, give it a purchase record for every title in the Pushmore lists it was just advertised, using the common ticket in the ticket library. Titles it already has a record for (also a revoked or deleted one) are left alone.'
+	description: 'Before a console gets its ticket list from ECS, give it a purchase record for every title in the Pushmore lists it was just advertised, using the common ticket in the ticket library or generating one when ecs.autoGenerateTicket is on. Titles it already has a record for (also a revoked or deleted one) are left alone.'
 });
 
 settingsModule.define('pushmore.autoLinkWindowSeconds', {
@@ -2757,7 +2757,7 @@ function create(app) {
 		 * Give a Wii U a purchase record for each title in the lists its last revision poll advertised.
 		 * NIM polls the revision record, syncs its tickets with ECS and only then downloads the lists
 		 * and checks the rights, so this runs before ECS answers with the ticket list.
-		 * Returns { created: [title IDs], missing: [title IDs without a common ticket] }.
+		 * Returns { created: [title IDs], missing: [title IDs that could not be ticketed] }.
 		 */
 		createAdvertisedRecords(device, { ip } = {}) {
 			const result = { created: [], missing: [] };
@@ -2792,7 +2792,12 @@ function create(app) {
 					}
 
 					// DLC sold by pack: the record comes from buying a pack, never from a delivery list
-					const ticket = app.services.dlc.isPackTitle('wup', titleId) ? null : tickets.findCommon('wup', titleId);
+					const isPack = app.services.dlc.isPackTitle('wup', titleId);
+					let ticket = isPack ? null : tickets.findCommon('wup', titleId);
+
+					if (!ticket && !isPack && settings.get('ecs.autoGenerateTicket') !== false) {
+						ticket = tickets.makeTicket('wup', titleId, 0, [], 'common');
+					}
 
 					if (!ticket) {
 						result.missing.push(titleId);

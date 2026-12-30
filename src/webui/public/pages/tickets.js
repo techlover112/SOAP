@@ -2,6 +2,7 @@
 // operator supplied them (personal tickets from their own consoles, common
 // tickets / cetk from Nintendo's CDN), plus the certificate chains sent with them.
 
+import { signatureBadge } from '../signature.js';
 import {
 	api, h, mount, pageHeader, section, table, button, badge, formDialog, confirmDialog, toast, act, fmt, mono,
 	platformBadge, PLATFORM_OPTIONS, searchBox, pager, upload, download, definitionList, loading, errorBox, modal, emptyState
@@ -176,47 +177,55 @@ export default {
 					}, 'small') : null),
 				table([
 					{ key: 'name', label: 'File', render: result => [h('div', result.file.name), small(fmt.bytes(result.file.size))] },
-					{ key: 'status', label: 'Result', render: result => {
-						const [text, kind] = RESULT_BADGES[result.status];
+					{
+						key: 'status', label: 'Result', render: result => {
+							const [text, kind] = RESULT_BADGES[result.status];
 
-						return [badge(text, kind), result.message ? small(result.message) : null];
-					} },
-					{ key: 'ticket', label: 'Ticket', render: result => result.ticket ? [
-						mono(result.ticket.ticket_id), ' ', kindBadge(result.ticket.kind),
-						small([result.ticket.title_name, result.ticket.title_id, PLATFORM_NAMES[result.ticket.platform]].filter(Boolean).join(' · '))
-					] : null },
-					{ key: 'purchase', label: 'Purchase record', render: result => {
-						if (!result.ticket) {
-							return null;
+							return [badge(text, kind), result.message ? small(result.message) : null];
 						}
+					},
+					{
+						key: 'ticket', label: 'Ticket', render: result => result.ticket ? [
+							mono(result.ticket.ticket_id), ' ', kindBadge(result.ticket.kind),
+							small([result.ticket.title_name, result.ticket.title_id, PLATFORM_NAMES[result.ticket.platform]].filter(Boolean).join(' · '))
+						] : null
+					},
+					{
+						key: 'purchase', label: 'Purchase record', render: result => {
+							if (!result.ticket) {
+								return null;
+							}
 
-						if (!result.purchase) {
-							return result.ticket.kind === 'common'
-								? h('span', { class: 'muted' }, 'Not needed (common ticket)')
-								: h('span', { class: 'muted' }, 'Not created (automatic records are off in Settings)');
+							if (!result.purchase) {
+								return result.ticket.kind === 'common'
+									? h('span', { class: 'muted' }, 'Not needed (common ticket)')
+									: h('span', { class: 'muted' }, 'Not created (automatic records are off in Settings)');
+							}
+
+							return [
+								h('a', { href: `#/purchases/${result.purchase.id}` }, result.purchaseCreated ? `Created #${result.purchase.id}` : `Existing #${result.purchase.id}`),
+								small(result.purchase.device_id
+									? `Assigned to ${result.purchase.device_id} (account ${result.purchase.account_id || '—'})`
+									: 'Unassigned: no device with this console ID yet')
+							];
 						}
+					},
+					{
+						key: 'certificates', label: 'Certificates in file', render: result => {
+							if (!result.certificates || !result.certificates.length) {
+								return null;
+							}
 
-						return [
-							h('a', { href: `#/purchases/${result.purchase.id}` }, result.purchaseCreated ? `Created #${result.purchase.id}` : `Existing #${result.purchase.id}`),
-							small(result.purchase.device_id
-								? `Assigned to ${result.purchase.device_id} (account ${result.purchase.account_id || '—'})`
-								: 'Unassigned: no device with this console ID yet')
-						];
-					} },
-					{ key: 'certificates', label: 'Certificates in file', render: result => {
-						if (!result.certificates || !result.certificates.length) {
-							return null;
+							return [
+								small(result.certificates.map(cert => cert.name).join(', ')),
+								result.certificatesMatch === false
+									? button(`Use for ${PLATFORM_NAMES[result.ticket.platform]}`, () => replaceCerts(result.ticket.platform, result.file), 'small', {
+										title: 'Replace the configured certificate chain with the one in this file'
+									})
+									: small('Same as the configured chain')
+							];
 						}
-
-						return [
-							small(result.certificates.map(cert => cert.name).join(', ')),
-							result.certificatesMatch === false
-								? button(`Use for ${PLATFORM_NAMES[result.ticket.platform]}`, () => replaceCerts(result.ticket.platform, result.file), 'small', {
-									title: 'Replace the configured certificate chain with the one in this file'
-								})
-								: small('Same as the configured chain')
-						];
-					} }
+					}
 				], state.results));
 		}
 
@@ -349,20 +358,25 @@ export default {
 
 		function showTicketsPage(result) {
 			mount(tableHost, table([
+				{ key: 'nintendo_signature', label: 'Nintendo signature', render: ticket => signatureBadge(ticket.nintendo_signature) },
 				{ key: 'ticket_id', label: 'Ticket ID', render: ticket => [mono(ticket.ticket_id), small(ticket.ticket_id_hex)] },
-				{ key: 'title_id', label: 'Title', render: ticket => [
-					ticket.title_name ? h('div', ticket.title_name) : null,
-					h('div', mono(ticket.title_id), ' ', platformBadge(ticket.platform))
-				] },
+				{
+					key: 'title_id', label: 'Title', render: ticket => [
+						ticket.title_name ? h('div', ticket.title_name) : null,
+						h('div', mono(ticket.title_id), ' ', platformBadge(ticket.platform))
+					]
+				},
 				{ key: 'kind', label: 'Kind', render: ticket => kindBadge(ticket.kind) },
 				{ key: 'console_id', label: 'Console ID', render: ticket => ticket.kind === 'personal' ? mono(ticket.console_id) : null },
 				{ key: 'title_version', label: 'Version', class: 'num', render: ticket => ticket.title_version === null ? null : `v${ticket.title_version}` },
 				{ key: 'purchase', label: 'Purchase record', render: purchaseCell },
 				{ key: 'created_at', label: 'Added', render: ticket => [h('div', { title: fmt.date(ticket.created_at) }, new Date(ticket.created_at).toLocaleDateString()), small(ticket.source || '')] },
-				{ key: 'actions', label: '', class: 'actions', render: ticket => [
-					button('Download', () => download(`tickets/${ticket.id}/download`), 'small'),
-					button('Delete', () => deleteTicket(ticket), 'small danger')
-				] }
+				{
+					key: 'actions', label: '', class: 'actions', render: ticket => [
+						button('Download', () => download(`tickets/${ticket.id}/download`), 'small'),
+						button('Delete', () => deleteTicket(ticket), 'small danger')
+					]
+				}
 			], result.items, {
 				empty: Object.keys(filterQuery()).length ? 'No tickets match these filters.' : 'The ticket library is empty. Upload ticket files above or import them from the titles folder.',
 				onRowClick: ticket => showDetail(ticket.id)
@@ -499,7 +513,8 @@ export default {
 							: h('span', { class: 'muted' }, 'no device with this console ID has contacted the server yet')]] : null,
 						['eShop account ID', parsed.accountId ? mono(parsed.accountId) : null],
 						['Issuer', parsed.issuer ? mono(parsed.issuer) : null],
-						['Signature', parsed.signatureType],
+						['Nintendo signature', [signatureBadge(ticket.nintendo_signature), ' Advisory only. Delivery is unchanged.']],
+						['Signature algorithm', parsed.signatureType],
 						// Strings: definitionList()/h() drop a bare numeric 0
 						['Format version', parsed.formatVersion === undefined ? null : String(parsed.formatVersion)],
 						['CRL versions', parsed.caCrlVersion !== undefined ? `CA ${parsed.caCrlVersion}, signer ${parsed.signerCrlVersion}` : null],
@@ -515,35 +530,43 @@ export default {
 					linked
 				],
 				actions: [
-					{ label: 'Delete', kind: 'danger', onClick: close => {
-						close();
-						deleteTicket(ticket);
-					} },
-					{ label: 'Edit notes', onClick: async close => {
-						close();
-						await editNotes(ticket);
-					} },
-					ticket.kind === 'common' ? { label: 'Issue to consoles…', onClick: async close => {
-						close();
-
-						if (await issueCommonTickets({ ticket_refs: [ticket.id], label: `Ticket ${ticket.ticket_id} for ${ticket.title_name || ticket.title_id}` })) {
-							await Promise.all([loadStats(), loadTickets()]);
+					{
+						label: 'Delete', kind: 'danger', onClick: close => {
+							close();
+							deleteTicket(ticket);
 						}
-					} } : null,
-					ticket.kind === 'personal' && !ticket.purchases.length ? { label: 'Create purchase record', onClick: async close => {
-						close();
-						const saved = await editPurchase(null, {
-							ticket_id: ticket.ticket_id,
-							title_id: ticket.title_id,
-							platform: ticket.platform,
-							ticket_ref: ticket.id,
-							device: owner ? owner.device_id : ''
-						});
-
-						if (saved) {
-							await Promise.all([loadStats(), loadTickets()]);
+					},
+					{
+						label: 'Edit notes', onClick: async close => {
+							close();
+							await editNotes(ticket);
 						}
-					} } : null,
+					},
+					ticket.kind === 'common' ? {
+						label: 'Issue to consoles…', onClick: async close => {
+							close();
+
+							if (await issueCommonTickets({ ticket_refs: [ticket.id], label: `Ticket ${ticket.ticket_id} for ${ticket.title_name || ticket.title_id}` })) {
+								await Promise.all([loadStats(), loadTickets()]);
+							}
+						}
+					} : null,
+					ticket.kind === 'personal' && !ticket.purchases.length ? {
+						label: 'Create purchase record', onClick: async close => {
+							close();
+							const saved = await editPurchase(null, {
+								ticket_id: ticket.ticket_id,
+								title_id: ticket.title_id,
+								platform: ticket.platform,
+								ticket_ref: ticket.id,
+								device: owner ? owner.device_id : ''
+							});
+
+							if (saved) {
+								await Promise.all([loadStats(), loadTickets()]);
+							}
+						}
+					} : null,
 					{ label: 'Download', kind: 'primary', onClick: () => download(`tickets/${ticket.id}/download`) }
 				].filter(Boolean)
 			});

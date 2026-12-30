@@ -64,3 +64,4 @@ ticket
 ivs.js
 # runtime data (SQLite database)
 data
+.DS_Store

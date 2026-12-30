@@ -3,6 +3,7 @@
 // attributes), CAS settings and a response preview. Data comes from /api/cas/...
 // (src/webui/api/cas.js).
 
+import { signatureBadge } from '../signature.js';
 import {
 	api, h, mount, pageHeader, section, table, button, badge, formDialog, formFields, confirmDialog, act, fmt, mono,
 	platformBadge, PLATFORM_OPTIONS, searchBox, tabs, pager, definitionList, showText, toast, loadStyles, link
@@ -562,14 +563,46 @@ function renderDlc(panel) {
 		}
 	};
 
+	const addPacks = async indexes => {
+		const target = titleId;
+		const result = await formDialog({
+			title: `Add packs to ${target}`,
+			wide: true,
+			intro: `Optional indexes: ${indexes.join(', ')}. Use verified product mappings. All packs are saved together or none are saved.`,
+			fields: [{
+				name: 'packs', type: 'textarea', label: 'Pack definitions (JSON array)', rows: 10, required: true, mono: true,
+				placeholder: JSON.stringify([{ name: 'Example', content_indexes: indexes.slice(0, 1), price_amount: '0' }], null, 2)
+			}],
+			submitLabel: 'Create packs',
+			onSubmit: values => {
+				const packs = JSON.parse(values.packs);
+
+				if (!Array.isArray(packs) || !packs.length) {
+					throw new Error('Enter a nonempty array of pack definitions.');
+				}
+				return api.post(`cas/dlc/${target}/packs`, { packs });
+			}
+		});
+
+		if (result) {
+			toast(`${result.total} packs created`);
+			await load();
+		}
+	};
+
 	const show = data => {
+		const missing = data.contents.filter(c => c.optional && !c.items.length).map(c => c.index);
+		const optional = new Set(data.contents.filter(c => c.optional).map(c => c.index));
+		const invalid = data.packs.filter(pack => pack.content_indexes.some(index => !optional.has(index)));
 		const names = new Map(data.packs.map(pack => [pack.item_id, pack.name || `Item ${pack.item_id}`]));
 		const packNames = ids => ids.map(id => names.get(id)).join(', ') || '—';
 
 		mount(host,
 			data.has_tmd ? null : h('div', { class: 'notice' }, 'The TMD of this title is not in the titles folder, so its contents are unknown.'),
+			missing.length ? h('div', { class: 'notice warn' }, 'Unassigned optional indexes: ' + joinList(missing) + '. Ticket matching ignores these. Check the pack map before selling.') : null,
+			data.has_tmd && invalid.length ? h('div', { class: 'notice warn' }, 'These packs reference missing or required contents: ' + packNames(invalid.map(pack => pack.item_id))) : null,
 			section('Packs',
-				h('div', { class: 'toolbar' }, button('Add pack', addPack, 'primary')),
+				h('div', { class: 'toolbar' }, button('Add pack', addPack, 'primary'), optional.size ? button('Add multiple packs', () => addPacks([...optional])) : null),
 				table([
 					{ key: 'item_id', label: 'ItemId', render: row => mono(row.item_id) },
 					{ key: 'name', label: 'Name' },
@@ -589,6 +622,7 @@ function renderDlc(panel) {
 				table([
 					{ key: 'id', label: '#', render: row => mono(row.id) },
 					{ key: 'kind', label: 'Kind', render: row => badge(row.kind, 'muted') },
+					{ key: 'nintendo_signature', label: 'Nintendo signature', render: row => signatureBadge(row.nintendo_signature) },
 					{ key: 'packs', label: 'Grants', render: row => packNames(row.packs) },
 					{ key: 'indexes', label: 'Content indexes', render: row => joinList(row.indexes) || '—' }
 				], data.tickets, { empty: 'No ticket of this title in the ticket library.' })),

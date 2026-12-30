@@ -33,6 +33,7 @@ async function setup(t) {
 
 test('a common ticket backs one record per console, all serving the same file', async t => {
 	const { app, admin, services } = await setup(t);
+	app.app.settings.set('ecs.autoGenerateTicket', false);
 	const one = register(app);
 	const two = register(app, secondId);
 	const file = makeTicket({ ticketId: '1407374884438531', titleId: GAME, consoleId: 0 });

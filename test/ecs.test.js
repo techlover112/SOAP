@@ -4,6 +4,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { startTestApp, makeTicket, DEVICE_IDS } = require('./helpers');
+const { parseTicket } = require('../src/lib/binary');
 
 const WUP_TITLE = '0005000010102172';
 const WUP_TITLE_2 = '0005000010103300';
@@ -293,8 +294,26 @@ test('TIVs, AccountGetETicketDetails and AccountGetETickets (several IDs, unknow
 
 // ---- Purchases --------------------------------------------------------------------------------
 
+test('makeTicket stores a parseable synthetic common ticket with requested content rights', async t => {
+	const app = await startTestApp();
+	t.after(() => app.close());
+
+	const ticket = app.app.services.tickets.makeTicket('wup', WUP_TITLE, 7, [1, 31, 1024, 65535, 1], 'common');
+	const parsed = parseTicket(ticket.data);
+
+	assert.equal(ticket.source, 'generated');
+	assert.equal(ticket.kind, 'common');
+	assert.equal(ticket.title_id, WUP_TITLE);
+	assert.equal(ticket.title_version, 7);
+	assert.equal(ticket.size, ticket.data.length);
+	assert.equal(parsed.ticketId, ticket.ticket_id);
+	assert.equal(parsed.consoleId, 0);
+	assert.deepEqual(parsed.contentRights, [1, 31, 1024, 65535]);
+});
+
 test('AccountPurchaseTitle hands out the library ticket for this console and charges the CAS price', async t => {
 	const app = await startApp(t);
+	app.app.settings.set('ecs.autoGenerateTicket', false);
 	const { services, db } = app.app;
 	const device = registerDevice(app, 'wup');
 	const ticket = addTicket(app, { ticketId: '1407374884438540' });
@@ -373,6 +392,7 @@ test('AccountPurchaseTitle hands out the library ticket for this console and cha
 
 test('DownloadExpressETicket (3DS): nested Limits, short Transactions, TitleIdTicketId; works without CAS', async t => {
 	const app = await startApp(t);
+	app.app.settings.set('ecs.autoGenerateTicket', false);
 	const { services } = app.app;
 	const device = registerDevice(app, 'ctr');
 	const ticket = addTicket(app, { ticketId: '1125899906842700', titleId: CTR_TITLE, consoleId: CTR_CONSOLE, record: true });
