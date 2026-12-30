@@ -1,8 +1,5 @@
-// Ticket library: ticket files supplied by the operator (personal tickets
-// dumped from their consoles, and common tickets / cetk for NUS titles).
-//
-// The server only ever serves tickets exactly as they were uploaded; it never
-// creates, modifies or re-signs tickets.
+// Ticket library: operator-supplied ticket files plus synthetic unsigned
+// placeholders for ECS auto-generation. Synthetic tickets are not Nintendo-signed.
 
 const fs = require('fs');
 const crypto = require('crypto');
@@ -41,41 +38,88 @@ function publicRow(row) {
 	return { ...rest, has_data: Boolean(data) };
 }
 
-/** Ticket creator */
-function makeTicket(platform, titleId, titleVersion, contentIndexes) {
-	const tid = crypto.randomBytes(16).toString('hex').slice(0, 16);
-	let tiv = db.get('SELECT MAX(tiv) FROM tickets')?.tiv || 0;
-	tiv++;
-	const data = Buffer.concat([
-		Buffer.from('Brewtendo'),                     // magic
-		Buffer.from('Ticket'),                        // file type
-		Buffer.from([0x01]),                          // meta version
-		Buffer.alloc(0x28),                           // cert area
-		// content rights: 0x84 bytes per index
-		...contentIndexes.map(i => Buffer.concat([
-			Buffer.from([0, 0, i & 0xFF, (i >> 8) & 0xFF]), // start index
-			Buffer.alloc(0x80)
-		]).set([1 << i], 0x80 - 4))
-	]);
-	const ticket = {
-		platform,
-		title_id: titleId,
-		console_id: 0,
-		kind,
-		ticket_id: tid,
-		title_version: titleVersion,
-		data,
-		tiv
-	};
-	db.insert('tickets', ticket);
-	return ticket;
-}
-
 function create(app) {
 	const { db, settings } = app;
 
+	function makeTicket(platform, titleId, titleVersion = 0, contentIndexes = [], kind = 'common', consoleId = 0) {
+		const id = normalizeTitleId(titleId);
+
+		if (!isPlatform(platform) || !id) {
+			throw new Error('A valid platform and 16-digit title ID are required');
+		}
+
+		if (!Number.isInteger(titleVersion) || titleVersion < 0 || titleVersion > 0xFFFF) {
+			throw new Error('Title version must be an unsigned 16-bit integer');
+		}
+
+		if (!Array.isArray(contentIndexes) || contentIndexes.some(index => !Number.isInteger(index) || index < 0 || index > 0xFFFF)) {
+			throw new Error('Content indexes must be unsigned 16-bit integers');
+		}
+
+		if (!['common', 'personal'].includes(kind)
+			|| !Number.isInteger(consoleId) || consoleId < 0 || consoleId > 0xFFFFFFFF
+			|| (kind === 'common') !== (consoleId === 0)) {
+			throw new Error('Ticket kind and console ID do not match');
+		}
+
+		const indexes = [...new Set(contentIndexes)].sort((a, b) => a - b);
+		const rights = new Map();
+
+		for (const index of indexes) {
+			const first = index & ~0x3FF;
+			const mask = rights.get(first) || Buffer.alloc(0x80);
+
+			mask[(index - first) >> 3] |= 1 << (index & 7);
+			rights.set(first, mask);
+		}
+
+		const signatureOffset = 0x140;
+		const contentIndexOffset = signatureOffset + 0x164;
+		const contentIndexSize = rights.size ? 0x28 + rights.size * 0x84 : 0x14;
+		const data = Buffer.alloc(contentIndexOffset + contentIndexSize);
+		const ticketId = crypto.randomBytes(8).readBigUInt64BE().toString();
+
+		data.writeUInt32BE(0x00010004, 0);
+		data.write('Root-CA00000003-XS0000000c', signatureOffset, 'latin1');
+		data.writeUInt8(1, signatureOffset + 0x7C);
+		data.writeBigUInt64BE(BigInt(ticketId), signatureOffset + 0x90);
+		data.writeUInt32BE(consoleId, signatureOffset + 0x98);
+		Buffer.from(id, 'hex').copy(data, signatureOffset + 0x9C);
+		data.writeUInt16BE(titleVersion, signatureOffset + 0xA6);
+
+		data.writeUInt16BE(1, contentIndexOffset);
+		data.writeUInt16BE(0x14, contentIndexOffset + 2);
+		data.writeUInt32BE(contentIndexSize, contentIndexOffset + 4);
+
+		if (rights.size) {
+			data.writeUInt32BE(0x14, contentIndexOffset + 8);
+			data.writeUInt16BE(1, contentIndexOffset + 12);
+			data.writeUInt16BE(0x14, contentIndexOffset + 14);
+			data.writeUInt32BE(0x28, contentIndexOffset + 0x14);
+			data.writeUInt32BE(rights.size, contentIndexOffset + 0x18);
+			data.writeUInt32BE(0x84, contentIndexOffset + 0x1C);
+			data.writeUInt32BE(0x84, contentIndexOffset + 0x20);
+			data.writeUInt16BE(3, contentIndexOffset + 0x24);
+
+			let recordOffset = contentIndexOffset + 0x28;
+
+			for (const [first, mask] of rights) {
+				data.writeUInt32BE(first, recordOffset);
+				mask.copy(data, recordOffset + 4);
+				recordOffset += 0x84;
+			}
+		}
+
+		return service.importTicket(data, {
+			platform,
+			source: 'generated',
+			notes: 'Synthetic unsigned ticket; not accepted as a Nintendo-signed ticket.'
+		}).ticket;
+	}
+
 	const service = {
 		publicRow,
+		makeTicket,
 
 		get(id) {
 			return db.get('SELECT * FROM tickets WHERE id = ?', [id]);
@@ -359,6 +403,5 @@ function create(app) {
 
 module.exports = {
 	create,
-	publicRow,
-	makeTicket
+	publicRow
 };

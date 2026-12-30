@@ -148,7 +148,7 @@ function create(app) {
 			const before = sorted(records.filter(row => row.status !== 'revoked').flatMap(service.recordIndexes)
 				.filter(index => relevant.has(index)));
 			const indexes = sorted([...before, ...wanted]);
-			let ticket = service.findTicket(device, titleId, indexes);
+			const ticket = service.findTicket(device, titleId, indexes);
 
 			if (!ticket) {
 				return { error: 'no-ticket', indexes };

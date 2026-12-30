@@ -322,8 +322,8 @@ export default {
 					}
 				}
 			},
-				h('strong', 'Drop ticket files here'),
-				h('div', 'title.tik, cetk, combined ticket files that hold many tickets (the Wii U ticket store NUSspli uses), or a .zip full of ticket files. Several at once. Click to choose files.'));
+			h('strong', 'Drop ticket files here'),
+			h('div', 'title.tik, cetk, combined ticket files that hold many tickets (the Wii U ticket store NUSspli uses), or a .zip full of ticket files. Several at once. Click to choose files.'));
 
 			dropzone.addEventListener('dragover', event => {
 				event.preventDefault();
@@ -574,68 +574,6 @@ export default {
 			return dialog;
 		}
 
-		// --- NEW: Editable Ticket Data Form (for manual overrides) -----------------
-		/** Open a form where an operator can override any of the parsed ticket metadata. */
-		async function editTicketData(ticket) {
-			const owner = ticket.console_device;
-			const defaults = {
-				title_id: parsed.titleId,
-				platform: parsed.platform,
-				kind: 'personal',          // default for personal tickets (common can be set too)
-				version: String(parsed.formatVersion ?? 1),
-				issuer: parsed.issuer,
-				crl_version: parsed.caCrlVersion !== undefined ? `CA ${parsed.caCrlVersion}, signer ${parsed.signerCrlVersion}` : null,
-				license_type: String(parsed.licenseType ?? 'PERMANENT'),
-				common_key_index: parsed.commonKeyIndex === undefined ? '' : String(parsed.commonKeyIndex),
-				console_id: owner ? String(owner.consoleId) : '',   // only meaningful for personal
-			};
-			const saved = await formDialog({
-				title: `Edit ticket ${ticket.ticket_id}`,
-				values: defaults,
-				fields: [
-					{ name: 'title_id', label: 'Title ID', type: 'text' },
-					{ name: 'platform', label: 'Platform (wup / ctr)', type: 'select', options: PLATFORM_OPTIONS },
-					{
-						name: 'kind', label: 'Kind', type: 'radio-group', choices: [
-							{ value: 'personal', label: 'Personal' },
-							{ value: 'common', label: 'Common (cetk)' }
-						]
-					},
-					{ name: 'version', label: 'Format version', type: 'text' },
-					{ name: 'issuer', label: 'Issuer', type: 'text' },
-					{ name: 'crl_version', label: 'CRL versions', type: 'text' },
-					{
-						name: 'license_type', label: 'License type', type: 'select', options: [
-							{ value: 'PERMANENT', label: 'PERMANENT' },
-							{ value: 'TIME_LIMITED', label: 'TIME LIMITED' }
-						]
-					},
-					{ name: 'common_key_index', label: 'Common key index', type: 'text' },
-					owner ? { name: 'console_id', label: 'Console ID (personal only)', type: 'text' } : null,
-				].filter(Boolean),
-				onSubmit: async values => api.put(`tickets/${ticket.id}`, values)
-			});
-			if (saved) {
-				toast('Ticket data updated');
-				await Promise.all([loadStats(), loadTickets()]);
-				// Re‑open the detail view with fresh data.
-				showDetail(ticket.id);
-			}
-		}
-		// Wire it in: add an "Edit" button to each ticket row (or inside the detail dialog).
-		function actionsCell(ticket) {
-			return [
-				button('Download', () => download(`tickets/${ticket.id}/download`), 'small'),
-				button('Delete', () => deleteTicket(ticket), 'small danger'),
-				// NEW: manual override of parsed fields
-				button('Edit data…', async () => await editTicketData(ticket), 'primary')
-			];
-		}
-		// Replace the old `actions` column definition with this new one, e.g.:
-		/*
-		{ key: 'actions', label: '', class: 'actions', render: actionsCell }
-		*/
-
 		// ---- Titles folder ---------------------------------------------------------------
 
 		async function scanFolder() {
@@ -647,7 +585,7 @@ export default {
 
 			toast(`Titles folder: ${result.imported} new ticket(s), ${result.existing} already in the library, `
 				+ `${result.purchases_created} purchase record(s) created${result.failed.length ? `, ${result.failed.length} failed` : ''}`,
-				result.failed.length ? 'error' : 'ok');
+			result.failed.length ? 'error' : 'ok');
 
 			if (result.failed.length) {
 				modal({

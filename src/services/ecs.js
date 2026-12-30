@@ -15,7 +15,6 @@
 const crypto = require('crypto');
 const settingsModule = require('../database/settings');
 const { normalizeTitleId, isPlatform } = require('../lib/platforms');
-const { makeTicket } = require('./tickets');
 
 settingsModule.define('ecs.latestEulaVersion', {
 	group: 'ECS',
@@ -211,45 +210,46 @@ function parseJson(text, fallback) {
 	}
 }
 
-/** Given a device + title info, return the ticket to use.
- *  First look for an existing common or personal ticket that can serve.
- *  If none exists and auto-generation is enabled, generate a new common one.
- */
-function getTicketForPurchase(device, titleId) {
-	const id = normalizeTitleId(titleId);
-	if (!device || !id) return null;
-	// Look for any existing ticket that can be reused:
-	//  - Personal tickets tied to this console (active or unassigned).
-	//  - Common tickets on the same platform/title.
-	const tickets = db.all(
-		`SELECT * FROM tickets WHERE platform = ? AND title_id = ?
-         AND (kind = 'common' OR (kind = 'personal' AND console_id = ?))
-         ORDER BY kind = 'personal' DESC, COALESCE(title_version, 0) DESC, id DESC`,
-		[device.platform, id, device.console_id || null]
-	);
-	for (const ticket of tickets) {
-		const purchase = app.services.purchases.findForTicket(ticket, device.id) || null;
-		// Skip if this is already assigned to another console.
-		if (purchase && purchase.device_ref !== device.id) continue;
-		// A revoked personal record means we shouldn't reuse it via a common ticket.
-		if (purchase && purchase.status === 'revoked') continue;
-		const file = (purchase && app.services.purchases.ticketForRecord(purchase, device)) || ticket;
-		return { ticket: file, owned: Boolean(purchase && purchase.device_ref === device.id) };
-	}
-	// No suitable existing ticket → generate a new common one.
-	if (settings.get('ecs.autoGenerateTicket') !== false) {
-		app.logger.warn(`[ECS] Auto-generating ticket for ${titleId} on platform ${device.platform}`);
-		return {
-			ticket: makeTicket(device.platform, id, 0, [], 'common'),
-			owned: false
-		};
-	}
-	// No generation allowed and no existing ticket.
-	return null;
-}
-
 function create(app) {
 	const { db, settings } = app;
+
+	/** Find an existing usable ticket, optionally generating a common ticket when enabled. */
+	function getTicketForPurchase(device, titleId) {
+		const id = normalizeTitleId(titleId);
+
+		if (!device || !id) {
+			return null;
+		}
+
+		const tickets = db.all(
+			`SELECT * FROM tickets WHERE platform = ? AND title_id = ?
+				AND (kind = 'common' OR (kind = 'personal' AND console_id = ?))
+				ORDER BY kind = 'personal' DESC, COALESCE(title_version, 0) DESC, id DESC`,
+			[device.platform, id, device.console_id || null]
+		);
+
+		for (const ticket of tickets) {
+			const purchase = app.services.purchases.findForTicket(ticket, device.id) || null;
+
+			if (purchase && (purchase.device_ref !== device.id || purchase.status === 'revoked')) {
+				continue;
+			}
+
+			const file = (purchase && app.services.purchases.ticketForRecord(purchase, device)) || ticket;
+
+			return { ticket: file, purchase, owned: Boolean(purchase && purchase.device_ref === device.id) };
+		}
+
+		if (settings.get('ecs.autoGenerateTicket') !== false) {
+			app.logger.warn(`[ECS] Auto-generating ticket for ${titleId} on platform ${device.platform}`);
+			return {
+				ticket: app.services.tickets.makeTicket(device.platform, id, 0, [], 'common'),
+				owned: false
+			};
+		}
+
+		return null;
+	}
 
 	function deviceRow(device) {
 		if (device === null || device === undefined) {
