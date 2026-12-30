@@ -313,6 +313,7 @@ test('makeTicket stores a parseable synthetic common ticket with requested conte
 
 test('AccountPurchaseTitle hands out the library ticket for this console and charges the CAS price', async t => {
 	const app = await startApp(t);
+	app.app.settings.set('ecs.autoGenerateTicket', false);
 	const { services, db } = app.app;
 	const device = registerDevice(app, 'wup');
 	const ticket = addTicket(app, { ticketId: '1407374884438540' });
@@ -391,6 +392,7 @@ test('AccountPurchaseTitle hands out the library ticket for this console and cha
 
 test('DownloadExpressETicket (3DS): nested Limits, short Transactions, TitleIdTicketId; works without CAS', async t => {
 	const app = await startApp(t);
+	app.app.settings.set('ecs.autoGenerateTicket', false);
 	const { services } = app.app;
 	const device = registerDevice(app, 'ctr');
 	const ticket = addTicket(app, { ticketId: '1125899906842700', titleId: CTR_TITLE, consoleId: CTR_CONSOLE, record: true });

@@ -227,11 +227,18 @@ function create(app) {
 				ORDER BY kind = 'personal' DESC, COALESCE(title_version, 0) DESC, id DESC`,
 			[device.platform, id, device.console_id || null]
 		);
+		let reason = 'no-ticket';
 
 		for (const ticket of tickets) {
 			const purchase = app.services.purchases.findForTicket(ticket, device.id) || null;
 
-			if (purchase && (purchase.device_ref !== device.id || purchase.status === 'revoked')) {
+			if (purchase && purchase.device_ref && purchase.device_ref !== device.id) {
+				reason = 'other-device';
+				continue;
+			}
+
+			if (purchase && purchase.status === 'revoked') {
+				reason = 'revoked';
 				continue;
 			}
 
@@ -248,7 +255,7 @@ function create(app) {
 			};
 		}
 
-		return null;
+		return { ticket: null, reason };
 	}
 
 	function deviceRow(device) {
@@ -1104,13 +1111,13 @@ function create(app) {
 			}
 
 			// At this point, a valid ticket should exist unless both: no existing and auto‑gen disabled.
-			if (!found.ticket) {
+			if (!found || !found.ticket) {
 				const reasons = {
 					'other-device': 'ECS - The ticket for this title belongs to another console',
 					'revoked': 'ECS - The ticket for this title has been revoked'
 				};
 
-				throw new EcsError('NO_PERMISSION', reasons[found.reason] || 'ECS - No ticket for this combination of DLC packs is available');
+				throw new EcsError('NO_PERMISSION', reasons[found && found.reason] || 'ECS - No ticket for this combination of DLC packs is available');
 			}
 
 
