@@ -1,10 +1,4 @@
-# SOAP
 
-<p align="center">
-    <a href="https://discord.gg/DThgbba" target="_blank">
-        <img src="https://discordapp.com/api/guilds/408718485913468928/widget.png?style=banner3">
-    </a>
-</p>
 
 # Overview
 The SOAP server replaces the Wii U and 3DS eShop backend services:
