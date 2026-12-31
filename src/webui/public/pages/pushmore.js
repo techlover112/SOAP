@@ -1,9 +1,9 @@
 // Pushmore (automatic title delivery, Wii U): delivery-task lists per console (device lists)
 // and per country (country lists), their published revisions, the consoles that poll them,
-// the spec section 6 console trials, the request log, settings and help.
+// the request log, settings and help.
 // Data comes from /api/pushmore/... (src/webui/api/pushmore.js).
 //
-//   #/pushmore?tab=lists|countries|consoles|trials|log|help
+//   #/pushmore?tab=lists|countries|consoles|log|help
 //   #/pushmore/list/<id>        list editor (tasks, publish, revisions)
 //   #/pushmore/console/<id>     console detail (revision record, assignment, link, trace)
 
@@ -143,14 +143,6 @@ function settingField(setting) {
 		default:
 			return { ...base, type: 'text' };
 	}
-}
-
-function evidenceNotice() {
-	return h('div', { class: 'notice warn' },
-		h('strong', 'Evidence boundary. '),
-		'A console accepted this server\'s 24-byte revision record, called ECS GetAccountStatus and fetched the device and country lists. ',
-		'The XML format comes from static analysis of the console firmware (IOS-NIM-BOSS); retail acceptance of populated manifests, task registration, ',
-		'content transfer and installation are unverified beyond transport. The Trials tab lists the console evidence that would establish them.');
 }
 
 // ---- Overview header --------------------------------------------------------------------
@@ -521,27 +513,112 @@ function taskPayload(values) {
 	return payload;
 }
 
-async function taskDialog(list, task, onDone) {
-	const { fields, values } = taskFields(task);
-	const result = await formDialog({
-		title: task ? `Task ${task.task_id}` : `New task in ${KIND_LABEL[list.kind].toLowerCase()} ${list.list_id}`,
-		wide: true,
-		intro: 'Required attributes are always written; optional children (account, addOnContents, titleTag, dummyInfo) only when set. The server never writes a status element.',
-		fields,
-		values,
-		submitLabel: task ? 'Save task' : 'Add task',
-		onSubmit: formValues => {
-			const payload = taskPayload(formValues);
+async function fillDlcPackIndexes(titleIdInput, indexesInput) {
+	const titleId = titleIdInput.value.trim();
 
-			return task ? api.patch(`pushmore/lists/${list.id}/tasks/${task.id}`, payload) : api.post(`pushmore/lists/${list.id}/tasks`, payload);
+	if (!/^0005000c[0-9a-f]{8}$/i.test(titleId)) {
+		toast('Enter a 16-digit Wii U DLC title ID (0005000C…) first.', 'error');
+		return;
+	}
+
+	try {
+		const { packs } = await api.get(`cas/dlc/${titleId.toUpperCase()}`);
+
+		if (!packs.length) {
+			toast(`No DLC packs have been added for ${titleId.toUpperCase()}.`, 'error');
+			return;
 		}
-	});
 
-	if (result) {
+		let selected = packs[0];
+
+		if (packs.length > 1) {
+			const choice = await formDialog({
+				title: 'Choose a DLC pack',
+				fields: [{
+					name: 'pack',
+					label: 'DLC pack',
+					type: 'select',
+					options: packs.map(pack => ({
+						value: pack.item_id,
+						label: `${pack.name} — indexes ${pack.content_indexes.join(', ')}`
+					}))
+				}],
+				values: { pack: packs[0].item_id },
+				submitLabel: 'Use pack'
+			});
+
+			if (!choice) {
+				return;
+			}
+
+			selected = packs.find(pack => String(pack.item_id) === choice.pack);
+		}
+
+		indexesInput.value = selected.content_indexes.join(', ');
+	} catch (error) {
+		toast(error.message, 'error');
+	}
+}
+
+function taskDialog(list, task, onDone) {
+	const { fields, values } = taskFields(task);
+	const form = formFields(fields, values);
+	const titleIdInput = form.inputs.get('title_id').input;
+	const indexesInput = form.inputs.get('add_on_indices').input;
+	const indexesField = indexesInput.closest('.field');
+	const fillButton = button('Fill from DLC pack…', () => fillDlcPackIndexes(titleIdInput, indexesInput), 'small');
+	let done = false;
+
+	indexesField.after(h('div', { class: 'toolbar' },
+		fillButton,
+		h('span', { class: 'muted' }, 'Replaces the current indexes.')));
+
+	const submit = async () => {
+		form.setError(null);
+		let result;
+
+		try {
+			const payload = taskPayload(form.getValues());
+			result = task
+				? await api.patch(`pushmore/lists/${list.id}/tasks/${task.id}`, payload)
+				: await api.post(`pushmore/lists/${list.id}/tasks`, payload);
+		} catch (error) {
+			form.setError(error.message);
+			return;
+		}
+
+		done = true;
+		dialog.close();
 		toast(task ? 'Task saved' : `Task ${result.task.task_id} added`);
 		warningsToast(result);
 		await onDone();
-	}
+	};
+
+	const formElement = h('form', {
+		class: 'form',
+		onSubmit: event => {
+			event.preventDefault();
+			submit();
+		}
+	},
+	h('p', { class: 'muted' }, 'Required attributes are always written; optional children (account, addOnContents, titleTag, dummyInfo) only when set. The server never writes a status element.'),
+	form.element,
+	h('button', { type: 'submit', hidden: true }));
+
+	const dialog = modal({
+		title: task ? `Task ${task.task_id}` : `New task in ${KIND_LABEL[list.kind].toLowerCase()} ${list.list_id}`,
+		wide: true,
+		content: formElement,
+		onClose: () => {
+			if (!done) {
+				done = true;
+			}
+		},
+		actions: [
+			{ label: 'Cancel', onClick: close => close() },
+			{ label: task ? 'Save task' : 'Add task', kind: 'primary', onClick: submit }
+		]
+	});
 }
 
 // ---- List editor -------------------------------------------------------------------------------
@@ -1239,7 +1316,7 @@ function trialTaskTable(tasks) {
 		: h('p', { class: 'muted' }, 'Empty list (a complete document with an empty taskList).');
 }
 
-async function renderTrials(panel) {
+export async function renderTrials(panel) {
 	const [data, consoles] = await Promise.all([api.get('pushmore/trials'), api.get('pushmore/consoles', { limit: 200 })]);
 	const resultHost = h('div');
 	const parseHost = h('div');
@@ -1369,7 +1446,6 @@ async function renderTrials(panel) {
 	};
 
 	mount(panel,
-		evidenceNotice(),
 		h('div', { class: 'notice' },
 			'Spec section 6: the earlier transport run used revision 9999; the zero-task and one-task XML trials are pending. ',
 			'All three routes must agree on the revision for each run. A trial publishes the trial tasks to the chosen lists in one transaction (both XML bodies are stored before the revision record advertises them). ',
@@ -1487,7 +1563,6 @@ async function renderHelp(panel) {
 	};
 
 	mount(panel,
-		evidenceNotice(),
 		section('How Pushmore works',
 			h('ol', { class: 'pm-steps' },
 				h('li', 'The console (NIM) GETs ', mono('/pushmore/r/<token>'), ' and receives 24 bytes: six big-endian 32-bit words ', mono('1, 0, device list ID, device revision, country list ID, country revision'), '. A list ID of 0xFFFFFFFF means "not advertised" (the worker skips it).'),
@@ -1496,7 +1571,7 @@ async function renderHelp(panel) {
 				h('li', 'NIM saves both bodies, decodes them and registers the tasks. Registration, entitlement checks, scheduling and the download itself are later stages.')),
 			h('p', 'A manifest only advertises title IDs: it contains no package bytes and no CDN URL. The console downloads content and tickets through the normal CDN / ticket flow, so the titles must be available from this server (title files on the CDN and tickets in the ticket library).'),
 			h('p', 'Publishing stores the exact XML first and only then advertises the new revision, so a console never sees a revision whose XML does not exist. Revisions only increase; keep task IDs stable (NIM matches per-task state by list ID + task ID).'),
-			h('p', { class: 'muted' }, 'There is no task-result callback: a successful list GET proves bytes were served, nothing more. Use the console trace and the console\'s auto_title_delivery files (Trials tab) to tell parsing, registration and transfer apart.')),
+			h('p', { class: 'muted' }, 'There is no task-result callback: a successful list GET proves bytes were served, nothing more.')),
 		section('Console URLs',
 			h('p', { class: 'muted' }, 'Built from the hostnames on the ', link('#/domains', 'Domains'), ' page (pushmore / pushmo). The routes answer on any hostname.'),
 			definitionList([
@@ -1542,13 +1617,12 @@ export default {
 			pageHeader('Pushmore (automatic title delivery)',
 				button('New device list…', () => createListDialog('device'), 'primary'),
 				button('New country list…', () => createListDialog('country'))),
-			h('p', { class: 'muted' }, 'Advertise titles for automatic delivery to Wii U consoles (NIM auto_title_delivery). Manage device lists (per console token) and country lists (per country), publish revisions and follow each console\'s polls. Every list shows its list ID and the advertised revision. Retail acceptance beyond transport (task registration, download, installation) is unverified: see Help.'),
+			h('p', { class: 'muted' }, 'Advertise titles for automatic delivery to Wii U consoles (NIM auto_title_delivery). Manage device lists (per console token) and country lists (per country), publish revisions and follow each console\'s polls. Every list shows its list ID and the advertised revision.'),
 			header,
 			tabs([
 				{ id: 'lists', label: 'Lists', render: renderLists },
 				{ id: 'countries', label: 'Countries', render: renderCountries },
 				{ id: 'consoles', label: 'Consoles', render: renderConsoles },
-				{ id: 'trials', label: 'Trials', render: renderTrials },
 				{ id: 'log', label: 'Request log', render: renderLog },
 				{ id: 'help', label: 'Help & settings', render: renderHelp }
 			], active, id => {

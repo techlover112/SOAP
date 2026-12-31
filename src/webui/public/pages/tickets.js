@@ -668,9 +668,6 @@ export default {
 				button('Import from titles folder', scanFolder, '', { title: 'Add every title.tik and cetk found in the titles folder' }),
 				button('Import a folder…', () => uploadFolder(), '', { title: 'Every .tik / cetk file in a folder, e.g. a dumped ticket store (sys/rights/ticket/apps) or NUSspli packages' }),
 				button('Upload tickets…', () => pickFiles({ multiple: true }).then(uploadFiles), 'primary')),
-			h('div', { class: 'notice' },
-				'The server only sends ticket files you supply, byte for byte: personal tickets dumped from your own consoles and common tickets (cetk) from Nintendo\'s CDN. '
-				+ 'It never creates or changes tickets, so a console can only download titles whose ticket is in this library.'),
 			statsHost,
 			uploadSection(),
 			section('Library', libraryToolbar, tableHost, pagerHost),

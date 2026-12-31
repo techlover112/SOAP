@@ -6,14 +6,15 @@
 const TITLE_TYPES = [
 	{ value: 0, label: 'Ordinary title', verified: true, description: 'Games, apps and demos. The kind (e.g. demo) comes from the title ID prefix.' },
 	{ value: 1, label: 'Update', verified: true, description: 'Use the update\'s own title ID (0005000E...). NIM also checks the rights of the base application.' },
-	{ value: 2, label: 'Add-on content (DLC)', verified: false, description: 'Inferred: installed-version handling differs, and an equal version can still be delivered.' }
+	{ value: 2, label: 'Add-on content (DLC)', verified: true, description: 'Inferred: installed-version handling differs, and an equal version can still be delivered.' }
 ];
 
 const TASK_TYPES = [
-	{ value: 0, label: 'Default', verified: true, description: 'Default of the package initializer. Parsed by the console; subject to the normal push setting.' },
+	{ value: 0, label: 'Default/eShop', verified: true, description: 'Default of the package initializer. Used by normal eShop downloads initiated by the user.' },
 	{ value: 1, label: 'Automatic title update', verified: true, description: 'Written by NIM\'s own update builder after a version check. Setting it does not prove Pushmore runs the full update workflow.' },
-	{ value: 2, label: 'Unknown', verified: false, description: 'Meaning unresolved. Follows the same push setting as 0 and 1.' },
-	{ value: 3, label: 'Push delivery', verified: true, description: 'Needs nn.nim.auto_title_delivery.push_delivery_enabled on the console, else the task fails with 0xA0535700. Reached the rights check on hardware.' }
+	{ value: 2, label: 'Online purchase', verified: false, description: 'Likely used when a user purchased a title through the website. Executes regardless of the user\'s Automatic Software Download setting.' },
+	{ value: 3, label: 'Automatic Software Download', verified: true, description: 'Needs Automatic Software Downloads enabled on the console, else the task fails with 0xA0535700. Only type to show "You recieved software" fanfare.' },
+	{ value: 4, label: 'Placeholder replacement (Unused)', verified: false, description: 'Same as 2, but replaces any equivalent title with TID starting with 00050007' }
 ];
 
 const STATUS_CONDITIONS = [
